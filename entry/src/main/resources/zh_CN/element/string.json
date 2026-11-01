@@ -1,0 +1,24 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "大学事项综合待办主模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "聚合课程作业、课表与个人待办"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "大学事项"
+    },
+    {
+      "name": "reminder_permission_reason",
+      "value": "用于在作业截止和上课前发送系统提醒"
+    },
+    {
+      "name": "calendar_permission_reason",
+      "value": "用于在后台代理提醒不可用时，将提醒写入应用专属本地日历"
+    }
+  ]
+}
