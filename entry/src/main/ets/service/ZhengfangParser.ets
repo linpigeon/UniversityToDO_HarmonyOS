@@ -97,7 +97,6 @@ export function parseWeekRange(text: string): WeekSegment[] {
     return segments;
   }
   let body = text.trim();
-  let parenParity = WeekParity.Every;
   let guard = 0;
   while (guard < 8) {
     guard++;
@@ -115,36 +114,34 @@ export function parseWeekRange(text: string): WeekSegment[] {
     if (inner.indexOf('节') >= 0) {
       replacement = '';
     } else if (inner.indexOf('单') >= 0) {
-      parenParity = WeekParity.Odd;
-      replacement = '';
+      replacement = '单';
     } else if (inner.indexOf('双') >= 0) {
-      parenParity = WeekParity.Even;
-      replacement = '';
+      replacement = '双';
     } else {
       replacement = inner.indexOf('周') >= 0 ? inner : `${inner}周`;
     }
     body = (body.substring(0, open) + replacement + body.substring(close + 1)).trim();
   }
 
-  let parity = parenParity;
-  if (parity === WeekParity.Every) {
-    if (body.indexOf('单') >= 0) {
-      parity = WeekParity.Odd;
-    } else if (body.indexOf('双') >= 0) {
-      parity = WeekParity.Even;
-    }
-  }
-
-  const stripped = body.split('周').join('');
-  if (stripped.length === 0) {
+  if (body.length === 0) {
     return segments;
   }
 
-  const parts = stripped.split(/[,，;；、]/);
+  const parts = body.split(/[,，;；、]/);
   for (const rawPart of parts) {
-    const part = rawPart.trim();
-    if (part.length === 0) {
+    const trimmedPart = rawPart.trim();
+    if (trimmedPart.length === 0) {
       continue;
+    }
+    const hasOdd = trimmedPart.indexOf('单') >= 0;
+    const hasEven = trimmedPart.indexOf('双') >= 0;
+    if (hasOdd && hasEven) {
+      return [];
+    }
+    const parity = hasOdd ? WeekParity.Odd : hasEven ? WeekParity.Even : WeekParity.Every;
+    const part = trimmedPart.split('周').join('').split('单').join('').split('双').join('').trim();
+    if (part.length === 0) {
+      return [];
     }
     const match = /^(\d+)(?:-(\d+))?$/.exec(part);
     if (match === null) {

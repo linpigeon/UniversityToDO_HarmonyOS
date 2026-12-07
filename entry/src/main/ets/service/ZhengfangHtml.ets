@@ -62,8 +62,11 @@ export function stripTags(html: string): string {
 }
 
 function pickListField(blockHtml: string, label: string): string {
-  const match = new RegExp(label + '\\s*[：:]\\s*([^<\\s]+)').exec(blockHtml);
-  return match !== null ? match[1].trim() : '';
+  const match = new RegExp(label + '\\s*[：:]\\s*([^<]+)').exec(blockHtml);
+  if (match === null) {
+    return '';
+  }
+  return decodeEntities(match[1]).replace(/[\t\r\n\f\v\u00a0\u3000]+/g, ' ').replace(/ {2,}/g, ' ').trim();
 }
 
 export function extractListViewBlocks(html: string): ListViewBlock[] {

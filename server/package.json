@@ -1,0 +1,14 @@
+{
+  "name": "university-todos-push-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "University ToDO homework polling and HarmonyOS Push Kit server",
+  "main": "src/server.cjs",
+  "scripts": {
+    "start": "node src/server.cjs",
+    "test": "node --test test/*.test.cjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

@@ -3,7 +3,7 @@ import { TodoItem, TodoKind, TodoPriority } from '../model/TodoItem';
 export class TodoGrouping {
   static readonly SUPPORTED_NAV: string[] = ['myday', 'planned', 'homework'];
   static readonly OPTIONS: string[] = ['不分组', '按来源', '按课程', '按优先程度'];
-  static readonly PRIORITY_LABELS: string[] = ['高优先级', '普通优先级', '低优先级'];
+  static readonly PRIORITY_LABELS: string[] = ['紧急', '高优先级', '普通优先级', '低优先级'];
   static readonly CUSTOM_LABEL: string = '自建待办';
   static readonly UNCLASSIFIED_LABEL: string = '未分类课程';
 
@@ -32,13 +32,17 @@ export class TodoGrouping {
       return course.length > 0 ? course : TodoGrouping.UNCLASSIFIED_LABEL;
     }
     if (active === 3) {
-      if (item.priority === TodoPriority.High) {
+      const priority = item.priorityAt();
+      if (priority === TodoPriority.Urgent) {
         return TodoGrouping.PRIORITY_LABELS[0];
       }
-      if (item.priority === TodoPriority.Low) {
-        return TodoGrouping.PRIORITY_LABELS[2];
+      if (priority === TodoPriority.High) {
+        return TodoGrouping.PRIORITY_LABELS[1];
       }
-      return TodoGrouping.PRIORITY_LABELS[1];
+      if (priority === TodoPriority.Low) {
+        return TodoGrouping.PRIORITY_LABELS[3];
+      }
+      return TodoGrouping.PRIORITY_LABELS[2];
     }
     return '';
   }

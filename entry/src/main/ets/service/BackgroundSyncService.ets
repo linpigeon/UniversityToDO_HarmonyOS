@@ -17,7 +17,10 @@ export class BackgroundSyncService {
       networkType: workScheduler.NetworkType.NETWORK_TYPE_ANY
     };
     if (minutes <= 0) {
-      workScheduler.stopWork(work, true);
+      try {
+        workScheduler.stopWork(work, true);
+      } catch (_) {
+      }
       return '后台同步已关闭';
     }
     const status = `后台同步：每 ${Math.max(MIN_INTERVAL_MINUTES, minutes)} 分钟由系统调度`;

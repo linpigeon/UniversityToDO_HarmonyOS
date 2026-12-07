@@ -1,0 +1,15 @@
+require('../tools/test-runtime.cjs');
+const assert = require('assert');
+const { VisibleListCache } = require('../entry/src/main/ets/service/VisibleListCache.ets');
+const cache = new VisibleListCache();
+let calls = 0;
+const make = () => { calls++; return [{ group: 'a' }, { group: 'a' }, { group: 'b' }]; };
+const first = cache.items(1, make, (item) => item.group);
+assert.strictEqual(cache.count('a'), 2);
+assert.strictEqual(cache.items(1, make, (item) => item.group), first);
+assert.strictEqual(calls, 1);
+cache.items(2, () => { calls++; return [{ group: 'b' }]; }, (item) => item.group);
+assert.strictEqual(calls, 2);
+assert.strictEqual(cache.count('a'), 0);
+assert.strictEqual(cache.count('b'), 1);
+console.log('列表缓存失效测试通过');

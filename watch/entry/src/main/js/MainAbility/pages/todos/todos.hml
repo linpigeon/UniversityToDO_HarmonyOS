@@ -1,0 +1,37 @@
+<div class="container">
+    <div class="header">
+        <text class="app-name">今日待办</text>
+        <text class="date">{{ totalTodos }} 项未完成</text>
+    </div>
+
+    <div class="tabs">
+        <text class="tab" onclick="openCourses">课程</text>
+        <text class="tab tab-active">待办 {{ totalTodos }}</text>
+        <text class="tab" onclick="openSettings">连接</text>
+    </div>
+
+    <list class="content-list">
+        <list-item class="todo-row" for="{{ todos }}">
+            <div class="todo-body">
+                <div class="todo-copy">
+                    <text class="row-title">{{ $item.title }}</text>
+                    <text class="row-subtitle" if="{{ $item.course.length > 0 }}">{{ $item.course }}</text>
+                    <text class="row-meta">{{ $item.dueText }}</text>
+                </div>
+                <input type="button" class="done-button" value="完成" onclick="completeTodo($item.id)" />
+            </div>
+        </list-item>
+        <list-item class="empty-row" if="{{ todos.length === 0 }}">
+            <text class="empty-text" if="{{ truncated }}">待办内容较多，请在手机端查看</text>
+            <text class="empty-text" else>今日待办已全部完成</text>
+        </list-item>
+    </list>
+
+    <div class="footer">
+        <input type="button" class="refresh-button" value="刷新" onclick="refresh" />
+        <div class="status-copy">
+            <text class="status">{{ status }}</text>
+            <text class="sync-time" if="{{ syncTime.length > 0 }}">{{ syncTime }}</text>
+        </div>
+    </div>
+</div>

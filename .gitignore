@@ -4,11 +4,18 @@
 build/
 entry/build/
 entry/.preview/
+watch/.hvigor/
+watch/build/
+watch/entry/build/
+watch/.preview/
+watch/entry/.preview/
 node_modules/
 oh_modules/
 oh-package-lock.json5
 local.properties
 signing.local.json
+signing.release.local.json
+*.csr
 *.hap
 *.hsp
 *.app
@@ -19,3 +26,7 @@ signing.local.json
 *.key
 *.keystore
 *.jks
+server/.env
+server/service-account.json
+server/data/
+agconnect-services.json

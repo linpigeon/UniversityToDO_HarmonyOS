@@ -1,0 +1,21 @@
+services:
+  push:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HUAWEI_SERVICE_ACCOUNT_PATH: /run/secrets/huawei-service-account.json
+      DATA_FILE: /data/devices.json
+    volumes:
+      - ./service-account.json:/run/secrets/huawei-service-account.json:ro
+      - push-data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  push-data:

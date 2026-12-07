@@ -29,6 +29,17 @@ export class NetworkClient {
     return NetworkClient.request(url, http.RequestMethod.POST, cookie, referer, body, extraHeaders);
   }
 
+  static async postForm(url: string, cookie: string, referer: string, body: string,
+    extraHeaders?: Record<string, string>): Promise<string> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' };
+    if (extraHeaders) {
+      Object.keys(extraHeaders).forEach((key: string) => {
+        headers[key] = extraHeaders[key];
+      });
+    }
+    return NetworkClient.request(url, http.RequestMethod.POST, cookie, referer, body, headers);
+  }
+
   private static checkApiError(result: string): void {
     let response: ApiErrorResponse;
     try {
@@ -53,8 +64,7 @@ export class NetworkClient {
         'User-Agent': NetworkClient.userAgent,
         'Referer': referer,
         'Cookie': cookie,
-        'Accept': 'application/json, text/plain, */*',
-        'Accept-Encoding': 'gzip, deflate'
+        'Accept': 'application/json, text/plain, */*'
       };
       if (body.length > 0) {
         headers['Content-Type'] = 'application/json;charset=UTF-8';
@@ -69,6 +79,7 @@ export class NetworkClient {
         header: headers,
         extraData: body,
         expectDataType: http.HttpDataType.STRING,
+        usingCache: false,
         connectTimeout: 30000,
         readTimeout: 45000
       });

@@ -1,21 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { AppDatabase } from '../data/AppDatabase';
 import { contains } from '../model/AppSettings';
-import { ClassSession } from '../model/Schedule';
 import { TodoItem, TodoKind, TodoStatus } from '../model/TodoItem';
-import { dateKey, formatDateTime, startOfDay } from '../common/DateUtils';
+import { formatDateTime, startOfDay } from '../common/DateUtils';
 import { Timetable } from '../service/Timetable';
-
-export class WidgetTodo {
-  id: string = '';
-  title: string = '';
-  detail: string = '';
-}
-
-export class WidgetSession {
-  session: ClassSession = new ClassSession();
-  status: string = '';
-}
+import { WidgetSession, WidgetTodo } from './WidgetModels';
 
 export class WidgetData {
   static open(context: common.Context): AppDatabase {
@@ -24,8 +13,14 @@ export class WidgetData {
     return database;
   }
 
+  static async openAsync(context: common.Context): Promise<AppDatabase> {
+    const database = new AppDatabase();
+    await database.initializeWidget(context);
+    return database;
+  }
+
   static todoRows(database: AppDatabase, tab: string): WidgetTodo[] {
-    return WidgetData.todos(database, tab).map((item: TodoItem): WidgetTodo => {
+    return WidgetData.todos(database, tab).slice(0, 5).map((item: TodoItem): WidgetTodo => {
       const row = new WidgetTodo();
       row.id = item.id;
       row.title = item.title;
@@ -51,16 +46,17 @@ export class WidgetData {
         });
     }
     const active = items.filter((item: TodoItem) => item.kind !== TodoKind.Announcement &&
-      item.status !== TodoStatus.Completed && !(item.kind === TodoKind.Custom && contains(local.done, item.id)));
+      item.status !== TodoStatus.Completed &&
+      !(contains(local.done, item.id) && (item.kind === TodoKind.Custom || settings.hideLocallyDone)));
     if (tab === 'planned') {
       return active.filter((item: TodoItem) => item.effectiveDueAt() !== null)
         .sort((left: TodoItem, right: TodoItem) => {
           if (settings.listSortModeIndex === 1) {
-            const priority = right.priority - left.priority;
+            const priority = right.priorityAt() - left.priorityAt();
             return priority !== 0 ? priority : compareDue(left, right);
           }
           const due = compareDue(left, right);
-          return due !== 0 ? due : right.priority - left.priority;
+          return due !== 0 ? due : right.priorityAt() - left.priorityAt();
         });
     }
     return active.filter((item: TodoItem) => contains(local.inMyDay, item.id) ||
@@ -76,32 +72,29 @@ export class WidgetData {
     const schedule = database.loadSchedule();
     const now = new Date();
     const result: WidgetSession[] = [];
-    for (let offset = 0; offset < 3 && result.length < 2; offset++) {
-      const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
-      const sessions = Timetable.sessionsForDate(schedule.items, schedule.periods, date,
-        settings.termStartDate, settings.term);
-      for (const session of sessions) {
-        const start = WidgetData.sessionTime(session.date, session.startTime);
-        const end = WidgetData.sessionTime(session.date, session.endTime);
-        if (end <= now.getTime()) {
-          continue;
-        }
-        const item = new WidgetSession();
-        item.session = session;
-        if (start <= now.getTime()) {
-          item.status = '进行中';
-        } else if (start - now.getTime() <= 3600000) {
-          item.status = `${Math.max(1, Math.ceil((start - now.getTime()) / 60000))} 分钟后`;
-        } else if (session.date === dateKey(now)) {
-          item.status = '今日后续';
-        } else {
-          item.status = '后续课程';
-        }
-        result.push(item);
-        if (result.length >= 2) {
-          break;
-        }
+    const sessions = Timetable.sessionsForDate(schedule.items, schedule.periods, now,
+      settings.termStartDate, settings.term);
+    for (const session of sessions) {
+      const start = WidgetData.sessionTime(session.date, session.startTime);
+      const end = WidgetData.sessionTime(session.date, session.endTime);
+      if (Number.isNaN(start) || Number.isNaN(end) || end <= now.getTime()) {
+        continue;
       }
+      const item = new WidgetSession();
+      item.id = session.id;
+      item.scheduleItemId = session.scheduleItemId;
+      item.startTime = session.startTime;
+      item.endTime = session.endTime;
+      item.name = session.name;
+      item.location = session.location;
+      if (start <= now.getTime()) {
+        item.status = '进行中';
+      } else if (start - now.getTime() <= 3600000) {
+        item.status = `${Math.max(1, Math.ceil((start - now.getTime()) / 60000))} 分钟后`;
+      } else {
+        item.status = '今日后续';
+      }
+      result.push(item);
     }
     return result;
   }

@@ -1,15 +1,44 @@
+import { captureAccountIdentity } from '../service/AccountIdentity';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
-import { TodoColors } from './Theme';
+import {
+  TodoColors,
+  accentPrimary,
+  overduePrimary,
+  textPrimary,
+  textTertiary
+} from './Theme';
+import {
+  cardBg,
+  cardBlur,
+  controlBg,
+  glassBlurOptions,
+  glassHighlightColor,
+  sheetBg,
+  sheetBlur,
+  softAccentGlassBg,
+  subSurfaceBg
+} from './Glass';
 import { cookieValue } from '../service/NetworkClient';
+import { WaterService } from '../service/WaterService';
+import { waterLoginScript } from '../service/WaterLoginScript';
+import { WebSessionService } from '../service/WebSessionService';
+
+function loginUrls(source: string): string[] {
+  if (source === 'water') return [WaterService.pageUrl, 'https://sos.zcst.edu.cn/'];
+  return [loginUrl(source)];
+}
 
 function loginUrl(source: string): string {
+  if (source === 'water') return WaterService.pageUrl;
   if (source === 'ykt') return 'https://changjiang.yuketang.cn/web?ykt_ai_login';
-  if (source === 'chaoxing') return 'https://passport2.chaoxing.com/login?loginType=4&newversion=true&refer=http://i.chaoxing.com';
+  if (source === 'chaoxing') return 'https://passport2.chaoxing.com/login?loginType=4&newversion=true&refer=https://i.chaoxing.com';
   return 'https://www.pigai.org/';
 }
 
 function sourceName(source: string): string {
+  if (source === 'water') return '统一认证';
   if (source === 'ykt') return '长江雨课堂';
   if (source === 'chaoxing') return '学习通';
   return '批改网';
@@ -23,16 +52,23 @@ function validCookie(source: string, cookie: string): boolean {
 
 export function clearSourceCookies(source: string): void {
   try {
-    const url = loginUrl(source);
-    if (source === 'ykt') {
-      webview.WebCookieManager.configCookieSync(url, 'sessionid=; Max-Age=0');
-      webview.WebCookieManager.configCookieSync(url, 'csrftoken=; Max-Age=0');
-    } else if (source === 'chaoxing') {
-      webview.WebCookieManager.configCookieSync(url, '_uid=; Max-Age=0');
-    } else {
-      webview.WebCookieManager.configCookieSync(url, '_JKU=; Max-Age=0');
-      webview.WebCookieManager.configCookieSync(url, 'PHPSESSID=; Max-Age=0');
+    const urls = loginUrls(source);
+    if (source === 'water') {
+      WebSessionService.clear(urls);
+      return;
     }
+    const url = urls[0];
+    if (source === 'ykt') {
+      webview.WebCookieManager.configCookieSync(url, 'sessionid=; Max-Age=0; Path=/');
+      webview.WebCookieManager.configCookieSync(url, 'csrftoken=; Max-Age=0; Path=/');
+    } else if (source === 'chaoxing') {
+      webview.WebCookieManager.configCookieSync(url, '_uid=; Max-Age=0; Path=/');
+      webview.WebCookieManager.configCookieSync('https://i.chaoxing.com', '_uid=; Max-Age=0; Path=/');
+    } else {
+      webview.WebCookieManager.configCookieSync(url, '_JKU=; Max-Age=0; Path=/');
+      webview.WebCookieManager.configCookieSync(url, 'PHPSESSID=; Max-Age=0; Path=/');
+    }
+    WebSessionService.flush();
   } catch (_) {
   }
 }
@@ -44,83 +80,366 @@ export struct AccountLoginView {
   onClose: () => void = () => {};
   private controller: webview.WebviewController = new webview.WebviewController();
   @State private useCookie: boolean = false;
+  @State private useCredential: boolean = false;
+  @State private accountInput: string = '';
+  @State private passwordInput: string = '';
+  @State private credentialBusy: boolean = false;
   @State private cookieInput: string = '';
   @State private message: string = '';
+  private pendingWaterAccount: string = '';
+  private pendingWaterPassword: string = '';
+  private disposed: boolean = false;
+
+  private dark(): boolean {
+    return this.store.isDark();
+  }
+
+  private immersive(): boolean {
+    return this.store.useImmersiveGlass();
+  }
+
+  aboutToAppear(): void {
+    if (this.source === 'water') {
+      WebSessionService.restore(loginUrls(this.source), this.store.sessionForWeb('water'));
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+    this.pendingWaterAccount = '';
+    this.pendingWaterPassword = '';
+    this.passwordInput = '';
+  }
 
   build() {
     Column() {
       Row({ space: 8 }) {
-        Button('返回')
-          .fontSize(12)
-          .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-          .backgroundColor(Color.Transparent)
-          .onClick(() => this.onClose())
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.chevron_left'))
+            .fontSize(17)
+            .fontColor([textPrimary(this.dark())])
+        }
+        .width(36)
+        .height(36)
+        .borderWidth(this.immersive() ? 0.75 : 0)
+        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        .backgroundColor(controlBg(this.dark(), this.immersive()))
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+        .accessibilityText('返回')
+        .onClick(() => this.onClose())
         Text(`登录${sourceName(this.source)}`)
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
+          .fontColor(textPrimary(this.dark()))
           .layoutWeight(1)
-        Button(this.useCookie ? '官方页面' : 'Cookie 登录')
-          .fontSize(11)
-          .fontColor(TodoColors.accent)
-          .backgroundColor(Color.Transparent)
-          .onClick(() => this.useCookie = !this.useCookie)
+        Button(this.useCredential ? '官方页面' : '账密登录', { type: ButtonType.Capsule })
+          .height(32)
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .padding({ left: 10, right: 10 })
+          .onClick(() => {
+            this.useCredential = !this.useCredential;
+            this.useCookie = false;
+            this.message = '';
+          })
+        Button(this.useCookie ? '官方页面' : 'Cookie 登录', { type: ButtonType.Capsule })
+          .height(32)
+          .fontSize(11.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .padding({ left: 10, right: 10 })
+          .onClick(() => {
+            this.useCookie = !this.useCookie;
+            this.useCredential = false;
+            this.message = '';
+          })
       }
       .width('100%')
       .padding(10)
+      .backgroundColor(cardBg(this.dark(), this.immersive()))
+      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
 
-      if (this.useCookie) {
-        Column({ space: 14 }) {
-          Text('从浏览器开发者工具复制该平台请求的完整 Cookie 请求头。Cookie 只保存在本机应用数据中。')
-            .fontSize(12)
-            .fontColor(TodoColors.tertiary)
-            .lineHeight(20)
+      if (this.useCredential) {
+        Scroll() {
+          Column({ space: 14 }) {
+            Column({ space: 14 }) {
+              Text(this.source === 'ykt' ? '账密仅保存到本机安全存储，登录请在官方页面完成。' : '可选择将账密保存到本机安全存储；需要验证码时请使用官方页面。')
+                .fontSize(12)
+                .fontColor(textTertiary(this.dark()))
+                .lineHeight(20)
+                .width('100%')
+              TextInput({ text: this.accountInput, placeholder: '账号' })
+                .height(44)
+                .fontColor(textPrimary(this.dark()))
+                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .borderRadius(16)
+                .onChange((value: string) => this.accountInput = value)
+                .enabled(!this.credentialBusy)
+              TextInput({ text: this.passwordInput, placeholder: '密码' })
+                .height(44)
+                .fontColor(textPrimary(this.dark()))
+                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .borderRadius(16)
+                .type(InputType.Password)
+                .onChange((value: string) => this.passwordInput = value)
+                .enabled(!this.credentialBusy)
+              Button('加密保存账密', { type: ButtonType.Capsule })
+                .width('100%')
+                .height(42)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .backgroundColor(accentPrimary(this.dark()))
+                .enabled(!this.credentialBusy)
+                .onClick(() => this.saveCredential())
+              if (this.source !== 'ykt') {
+                Button('使用已保存账密登录', { type: ButtonType.Capsule })
+                  .width('100%')
+                  .height(42)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.dark()))
+                  .borderWidth(this.immersive() ? 0.75 : 0)
+                  .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                  .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+                  .enabled(!this.credentialBusy)
+                  .onClick(() => this.directLogin())
+              }
+              Button('删除已保存账密', { type: ButtonType.Capsule })
+                .width('100%')
+                .height(42)
+                .fontSize(14)
+                .fontColor(overduePrimary(this.dark()))
+                .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                .enabled(!this.credentialBusy)
+                .onClick(() => this.removeCredential())
+            }
             .width('100%')
-          TextArea({ text: this.cookieInput, placeholder: '粘贴完整 Cookie' })
-            .width('100%')
-            .height(180)
-            .fontSize(12)
-            .onChange((value: string) => this.cookieInput = value)
-          Button('保存并登录')
-            .width('100%')
-            .fontColor(Color.White)
-            .backgroundColor(TodoColors.accent)
-            .onClick(() => this.capture(this.cookieInput))
+            .padding(18)
+            .backgroundColor(cardBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .borderRadius(20)
+
+            if (this.message.length > 0) {
+              Text(this.message)
+                .fontSize(11)
+                .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
+                .padding({ left: 6, right: 6 })
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .padding(16)
         }
         .layoutWeight(1)
         .width('100%')
-        .padding(20)
+      } else if (this.useCookie) {
+        Column({ space: 14 }) {
+          Column({ space: 14 }) {
+            Text('从浏览器开发者工具复制该平台请求的完整 Cookie 请求头。Cookie 只保存在本机应用数据中。')
+              .fontSize(12)
+              .fontColor(textTertiary(this.dark()))
+              .lineHeight(20)
+              .width('100%')
+            TextArea({ text: this.cookieInput, placeholder: '粘贴完整 Cookie' })
+              .width('100%')
+              .height(180)
+              .fontSize(12)
+              .fontColor(textPrimary(this.dark()))
+              .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+              .borderWidth(this.immersive() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+              .borderRadius(16)
+              .padding(14)
+              .onChange((value: string) => this.cookieInput = value)
+            Button('保存并登录', { type: ButtonType.Capsule })
+              .width('100%')
+              .height(42)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor(accentPrimary(this.dark()))
+              .onClick(() => this.capture(this.cookieInput))
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(cardBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .borderRadius(20)
+
+          if (this.message.length > 0) {
+            Text(this.message)
+              .fontSize(11)
+              .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
+              .padding({ left: 6, right: 6 })
+              .width('100%')
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding(16)
       } else {
-        Web({ src: loginUrl(this.source), controller: this.controller })
-          .layoutWeight(1)
-          .width('100%')
-          .javaScriptAccess(true)
-          .domStorageAccess(true)
-        Button('我已完成登录，保存会话')
-          .width('92%')
-          .fontColor(Color.White)
-          .backgroundColor(TodoColors.accent)
-          .borderRadius(6)
-          .margin(10)
-          .onClick(() => {
-            try {
-              this.capture(webview.WebCookieManager.fetchCookieSync(loginUrl(this.source)));
-            } catch (_) {
-              this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
-            }
-          })
-      }
-      if (this.message.length > 0) {
-        Text(this.message)
-          .fontSize(11)
-          .fontColor(this.message.indexOf('成功') >= 0 ? TodoColors.accent : TodoColors.overdue)
-          .padding({ left: 12, right: 12, bottom: 10 })
-          .width('100%')
+        Column() {
+          Web({ src: loginUrl(this.source), controller: this.controller })
+            .width('100%')
+            .height('100%')
+            .javaScriptAccess(true)
+            .domStorageAccess(true)
+            .fileAccess(false)
+            .geolocationAccess(false)
+            .onLoadIntercept((event) => {
+              const raw = (event?.data?.getRequestUrl() ?? '').trim().toLowerCase();
+              const allowed = raw.startsWith('https://') || raw === 'about:blank' ||
+                raw === 'http://i.chaoxing.com' || raw.startsWith('http://i.chaoxing.com/');
+              return !allowed;
+            })
+            .onSslErrorEvent((event) => {
+              event.handler.handleCancel();
+              this.message = '页面安全证书校验失败，已阻止加载';
+            })
+            .onPageEnd(() => {
+              if (this.disposed) return;
+              if (this.source !== 'water') {
+                captureAccountIdentity(this.controller, this.store, this.source);
+              } else if (this.pendingWaterAccount.length > 0) {
+                this.fillWaterCredential();
+              }
+            })
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
+
+        Column({ space: 8 }) {
+          if (this.message.length > 0) {
+            Text(this.message)
+              .fontSize(11)
+              .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
+              .width('100%')
+              .lineHeight(17)
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .borderWidth(this.immersive() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+              .borderRadius(12)
+              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+          }
+          Button('我已完成登录，保存会话', { type: ButtonType.Capsule })
+            .width('100%')
+            .height(42)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor(accentPrimary(this.dark()))
+            .onClick(() => {
+              try {
+                const cookie = this.source === 'water'
+                  ? WebSessionService.capture(loginUrls(this.source))
+                  : webview.WebCookieManager.fetchCookieSync(loginUrl(this.source));
+                this.capture(cookie);
+                if (this.source === 'water') WebSessionService.flush();
+              } catch (_) {
+                this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
+              }
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 14 })
+        .backgroundColor(cardBg(this.dark(), this.immersive()))
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
       }
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.store.isDark() ? TodoColors.backgroundDark : TodoColors.background)
+    .backgroundColor(sheetBg(this.dark(), this.immersive()))
+    .backgroundBlurStyle(sheetBlur(this.immersive()), glassBlurOptions(this.dark()))
+  }
+
+  private saveCredential(): void {
+    if (this.credentialBusy) return;
+    this.credentialBusy = true;
+    this.store.saveCredential(this.source, this.accountInput, this.passwordInput).then(() => {
+      this.passwordInput = '';
+      this.message = '账密已保存到本机安全存储';
+    }).catch((error: Error) => this.message = `保存失败：${error.message}`)
+      .finally(() => this.credentialBusy = false);
+  }
+
+  private directLogin(): void {
+    if (this.credentialBusy) return;
+    this.credentialBusy = true;
+    if (this.source === 'water') {
+      this.message = '正在打开统一认证登录页…';
+      this.store.readCredential('water').then((credential) => {
+        if (credential === null) throw new Error('请先保存统一认证账密');
+        this.pendingWaterAccount = credential.account;
+        this.pendingWaterPassword = credential.password;
+        this.useCredential = false;
+        this.message = '页面加载后将自动填充账密';
+      }).catch((error: Error) => this.message = `登录失败：${error.message}`)
+        .finally(() => this.credentialBusy = false);
+      return;
+    }
+    this.message = '正在登录并同步…';
+    this.store.directLogin(this.source).then(() => {
+      this.message = '登录成功';
+      this.onClose();
+    }).catch((error: Error) => this.message = `登录失败：${error.message}`)
+      .finally(() => this.credentialBusy = false);
+  }
+
+  private fillWaterCredential(): void {
+    const account = this.pendingWaterAccount;
+    const password = this.pendingWaterPassword;
+    try {
+      this.controller.runJavaScript(waterLoginScript(account, password),
+        (error: BusinessError, result: string) => {
+          if (this.disposed) {
+            return;
+          }
+          if (error) {
+            this.message = `登录失败：${error.message}`;
+          } else if ((result ?? '').indexOf('submitted') >= 0) {
+            this.pendingWaterAccount = '';
+            this.pendingWaterPassword = '';
+            this.message = '已提交登录；如需验证码请在页面继续';
+          } else {
+            this.message = '请先进入学校统一认证登录页，再使用已保存账密登录';
+          }
+        });
+    } catch (_) {
+      this.message = '自动填充失败，请手动在页面输入账密';
+    }
+  }
+
+  private removeCredential(): void {
+    if (this.credentialBusy) return;
+    this.credentialBusy = true;
+    this.store.removeCredential(this.source).then(() => {
+      this.accountInput = '';
+      this.passwordInput = '';
+      this.message = '已删除保存的账密';
+    }).catch((error: Error) => this.message = `删除失败：${error.message}`)
+      .finally(() => this.credentialBusy = false);
   }
 
   private capture(cookie: string): void {
@@ -131,6 +450,10 @@ export struct AccountLoginView {
       return;
     }
     this.store.adoptSession(this.source, cookie).then(() => {
+      if (this.source === 'water') {
+        this.message = '登录成功';
+        return;
+      }
       this.message = '登录成功，正在同步…';
       return this.store.synchronize();
     }).then(() => this.onClose()).catch((error: Error) => {

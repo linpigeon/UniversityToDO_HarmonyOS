@@ -176,6 +176,10 @@ function knowledgeJobCount(block: string): number {
 }
 
 export function parsePendingTaskPointCount(html: string): number {
+  if (html.indexOf('passport2.chaoxing.com') >= 0 || html.indexOf('用户登录') >= 0 ||
+    html.indexOf('安全验证') >= 0) {
+    throw new Error('登录态已失效，请重新登录');
+  }
   if (html.indexOf('待完成任务点') < 0) {
     return 0;
   }

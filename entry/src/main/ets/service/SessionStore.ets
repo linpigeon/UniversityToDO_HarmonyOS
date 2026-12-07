@@ -1,3 +1,4 @@
+import { SecureStringStore } from './CredentialStore';
 import { util } from '@kit.ArkTS';
 
 export interface SessionStorage {
@@ -13,7 +14,7 @@ class SessionManifest {
   bytes: number = 0;
 }
 
-export class SessionStore {
+export class SessionStore implements SecureStringStore {
   static readonly CHUNK_BYTES: number = 1024;
   static readonly MAX_BYTES: number = 65536;
   static readonly MAX_CHUNKS: number = 64;
@@ -77,19 +78,26 @@ export class SessionStore {
 
   async remove(source: string): Promise<void> {
     const manifest = await this.previousManifest(source);
-    const targets: string[] = [this.manifestAlias(source), this.legacyAlias(source)];
+    let failure: Error | null = null;
     if (manifest !== null) {
       for (let index = 0; index < manifest.chunks; index++) {
-        targets.push(this.chunkAlias(source, manifest.generation, index));
+        try {
+          await this.storage.remove(this.chunkAlias(source, manifest.generation, index));
+        } catch (error) {
+          if (failure === null) {
+            failure = error as Error;
+          }
+        }
       }
     }
-    let failure: Error | null = null;
-    for (const alias of targets) {
-      try {
-        await this.storage.remove(alias);
-      } catch (error) {
-        if (failure === null) {
-          failure = error as Error;
+    if (failure === null) {
+      for (const alias of [this.manifestAlias(source), this.legacyAlias(source)]) {
+        try {
+          await this.storage.remove(alias);
+        } catch (error) {
+          if (failure === null) {
+            failure = error as Error;
+          }
         }
       }
     }
@@ -167,7 +175,7 @@ export class SessionStore {
 
   private nextGeneration(): string {
     this.generationCounter++;
-    return `${Date.now().toString(36)}${this.generationCounter.toString(36)}`;
+    return `${Date.now()}_${this.generationCounter}_${Math.floor(Math.random() * 100000)}`;
   }
 
   private manifestAlias(source: string): string {

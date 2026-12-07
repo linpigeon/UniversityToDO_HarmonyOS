@@ -1,0 +1,43 @@
+<div class="container">
+    <div class="header">
+        <text class="app-name">大学事项</text>
+        <text class="date">{{ dateText }}</text>
+    </div>
+
+    <div class="next-card" if="{{ hasClasses }}">
+        <text class="eyebrow">下一节</text>
+        <text class="next-name">{{ nextCourse.name }}</text>
+        <text class="next-meta">{{ nextCourse.start }}–{{ nextCourse.end }}</text>
+        <text class="next-location" if="{{ nextCourse.location.length > 0 }}">{{ nextCourse.location }}</text>
+    </div>
+    <div class="empty-next" else>
+        <text class="empty-text">今日暂无课程</text>
+    </div>
+
+    <div class="tabs">
+        <text class="tab tab-active">课程</text>
+        <text class="tab" onclick="openTodos">待办 {{ todoCount }}</text>
+        <text class="tab" onclick="openSettings">连接</text>
+    </div>
+
+    <list class="content-list">
+        <list-item class="course-row" for="{{ classes }}">
+            <div class="row-body">
+                <text class="row-title">{{ $item.name }}</text>
+                <text class="row-meta">{{ $item.start }}–{{ $item.end }}</text>
+                <text class="row-subtitle" if="{{ $item.location.length > 0 }}">{{ $item.location }}</text>
+            </div>
+        </list-item>
+        <list-item class="empty-row" if="{{ !hasClasses }}">
+            <text class="empty-text">今天没有课程安排</text>
+        </list-item>
+    </list>
+
+    <div class="footer">
+        <input type="button" class="refresh-button" value="刷新" onclick="refresh" />
+        <div class="status-copy">
+            <text class="status">{{ status }}</text>
+            <text class="sync-time" if="{{ syncTime.length > 0 }}">{{ syncTime }}</text>
+        </div>
+    </div>
+</div>

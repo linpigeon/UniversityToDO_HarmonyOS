@@ -14,7 +14,8 @@ export enum TodoSource {
 export enum TodoPriority {
   Low = 0,
   Normal = 1,
-  High = 2
+  High = 2,
+  Urgent = 3
 }
 
 export enum TodoStatus {
@@ -79,6 +80,27 @@ export class TodoItem {
       return this.deadlineAnchor + this.remainingAtSync;
     }
     return null;
+  }
+
+  priorityAt(now: number = Date.now()): TodoPriority {
+    if (this.kind === TodoKind.Custom) {
+      return this.priority;
+    }
+    const due = this.effectiveDueAt();
+    if (due === null) {
+      return TodoPriority.Normal;
+    }
+    const remaining = due - now;
+    if (remaining <= 3 * 86400000) {
+      return TodoPriority.Urgent;
+    }
+    if (remaining <= 5 * 86400000) {
+      return TodoPriority.High;
+    }
+    if (remaining <= 7 * 86400000) {
+      return TodoPriority.Normal;
+    }
+    return TodoPriority.Low;
   }
 
   source(): TodoSource {

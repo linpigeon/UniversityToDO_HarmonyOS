@@ -1,0 +1,31 @@
+<div class="container">
+    <div class="header">
+        <text class="app-name">手机连接</text>
+        <text class="date">Wear Engine</text>
+    </div>
+
+    <div class="tabs">
+        <text class="tab" onclick="openCourses">课程</text>
+        <text class="tab" onclick="openTodos">待办</text>
+        <text class="tab tab-active">连接</text>
+    </div>
+
+    <list class="content-list">
+        <list-item class="settings-section">
+            <div class="settings-body">
+                <text class="section-title">手机端包名</text>
+                <input class="setting-input" type="text" value="{{ phoneBundle }}"
+                    onchange="onBundleChange"></input>
+                <text class="section-title">手机端证书指纹</text>
+                <text class="setting-hint">64 位 SHA256，不带冒号</text>
+                <input class="setting-input" type="text" value="{{ phoneFingerprint }}"
+                    maxlength="64" onchange="onFingerprintChange"></input>
+                <input type="button" class="primary-button" value="保存并同步" onclick="saveSettings" />
+            </div>
+        </list-item>
+    </list>
+
+    <div class="footer">
+        <text class="status">{{ status }}</text>
+    </div>
+</div>

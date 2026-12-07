@@ -1,8 +1,20 @@
 import { AppStore } from '../viewmodel/AppStore';
 import { defaultPeriods, PeriodSlot } from '../model/Schedule';
 import { Timetable } from '../service/Timetable';
-import { TodoColors } from './Theme';
-import { dialogMaterial, glassColor, glassMaterial } from './Glass';
+import {
+  accentPrimary,
+  overduePrimary,
+  textPrimary,
+  textTertiary
+} from './Theme';
+import {
+  cardBlur,
+  controlBg,
+  glassBlurOptions,
+  glassHighlightColor,
+  softAccentGlassBg,
+  subSurfaceBg
+} from './Glass';
 
 @Component
 export struct PeriodsEditor {
@@ -14,6 +26,18 @@ export struct PeriodsEditor {
 
   aboutToAppear(): void {
     this.slots = this.store.schedule.periods.map((slot: PeriodSlot) => PeriodSlot.from(slot));
+  }
+
+  private dark(): boolean {
+    return this.store.isDark();
+  }
+
+  private immersive(): boolean {
+    return this.store.useImmersiveGlass();
+  }
+
+  private inputBg(): string {
+    return subSurfaceBg(this.dark(), this.immersive());
   }
 
   private cloneSlots(): PeriodSlot[] {
@@ -84,8 +108,11 @@ export struct PeriodsEditor {
       if (message.length > 0) {
         this.error = message;
       } else {
+        this.store.showToast('已保存节次时间表');
         this.onClose();
       }
+    }).catch((error: Error) => {
+      this.error = `保存失败：${error.message}`;
     });
   }
 
@@ -93,174 +120,186 @@ export struct PeriodsEditor {
   periodRow(slot: PeriodSlot, index: number) {
     Row({ space: 6 }) {
       Text(`${slot.period}`)
-        .fontSize(11)
-        .fontColor(TodoColors.tertiary)
-        .width(18)
+        .fontSize(11.5)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(textTertiary(this.dark()))
+        .width(20)
       TextInput({ text: slot.startTime })
-        .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-        .placeholderColor(this.store.isDark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+        .fontColor(textPrimary(this.dark()))
+        .placeholderColor(textTertiary(this.dark()))
         .fontSize(12)
         .height(34)
+        .borderWidth(this.immersive() ? 0.75 : 0)
+        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        .borderRadius(14)
+        .backgroundColor(this.inputBg())
         .layoutWeight(1)
-        .enabled(slot.startTime !== Timetable.DISABLED_TIME)
+        .enabled(!Timetable.isPeriodDisabled(slot))
         .onChange((value: string) => this.setTime(index, true, value))
       Text('至')
-        .fontSize(10)
-        .fontColor(TodoColors.tertiary)
+        .fontSize(10.5)
+        .fontColor(textTertiary(this.dark()))
       TextInput({ text: slot.endTime })
-        .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-        .placeholderColor(this.store.isDark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+        .fontColor(textPrimary(this.dark()))
+        .placeholderColor(textTertiary(this.dark()))
         .fontSize(12)
         .height(34)
+        .borderWidth(this.immersive() ? 0.75 : 0)
+        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        .borderRadius(14)
+        .backgroundColor(this.inputBg())
         .layoutWeight(1)
-        .enabled(slot.startTime !== Timetable.DISABLED_TIME)
+        .enabled(!Timetable.isPeriodDisabled(slot))
         .onChange((value: string) => this.setTime(index, false, value))
-      Toggle({ type: ToggleType.Switch, isOn: slot.startTime === Timetable.DISABLED_TIME })
-        .selectedColor(TodoColors.accent)
+      Toggle({ type: ToggleType.Switch, isOn: !Timetable.isPeriodDisabled(slot) })
+        .selectedColor(accentPrimary(this.dark()))
         .width(40)
         .height(24)
-        .onChange((value: boolean) => this.toggleDisabled(index, value))
+        .onChange((value: boolean) => this.toggleDisabled(index, !value))
     }
     .width('100%')
-    .height(40)
+    .height(46)
+    .padding({ left: 10, right: 8 })
+    .borderWidth(this.immersive() ? 0.75 : 0)
+    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+    .borderRadius(16)
+    .backgroundColor(this.inputBg())
   }
 
   build() {
-    Stack() {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#66000000')
+    Column() {
+      Row() {
+        Text('节次时间表')
+          .fontSize(19)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(textPrimary(this.dark()))
+          .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph($r('sys.symbol.xmark'))
+            .fontSize(16)
+            .fontColor([textTertiary(this.dark())])
+        }
+        .width(36)
+        .height(36)
+        .borderWidth(this.immersive() ? 0.75 : 0)
+        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        .backgroundColor(controlBg(this.dark(), this.immersive()))
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+        .accessibilityText('关闭')
+        .accessibilityDescription('关闭')
         .onClick(() => this.onClose())
-      Column() {
-        Row() {
-          Text('节次时间表')
-            .fontSize(20)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-            .layoutWeight(1)
-          Button({ type: ButtonType.Normal }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(17)
-              .fontColor([TodoColors.tertiary])
-          }
-          .width(32)
-          .height(32)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(8)
-          .accessibilityText('关闭')
-          .accessibilityDescription('关闭')
-          .onClick(() => this.onClose())
-        }
-        .width('100%')
-        .padding({ bottom: 8 })
-
-        Text('课表按节次显示，课程时间由这里推导。关闭开关即停用该节（00:00-00:00），停用节不显示也不参与时间重叠校验。')
-          .fontSize(11)
-          .fontColor(TodoColors.tertiary)
-          .lineHeight(17)
-          .width('100%')
-          .margin({ bottom: 8 })
-
-        Row({ space: 8 }) {
-          Button('末尾加一节')
-            .fontSize(11)
-            .fontColor(TodoColors.accent)
-            .backgroundColor(this.store.isDark() ? TodoColors.accentSoftDark : TodoColors.accentSoft)
-            .borderRadius(6)
-            .layoutWeight(1)
-            .onClick(() => this.appendSlot())
-          Button('删除最后一节')
-            .fontSize(11)
-            .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-            .backgroundColor(this.store.isDark() ? TodoColors.backgroundDark : TodoColors.background)
-            .borderRadius(6)
-            .layoutWeight(1)
-            .onClick(() => this.removeSlot())
-          Button('恢复默认')
-            .fontSize(11)
-            .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-            .backgroundColor(this.store.isDark() ? TodoColors.backgroundDark : TodoColors.background)
-            .borderRadius(6)
-            .layoutWeight(1)
-            .onClick(() => this.restoreDefault())
-        }
-        .width('100%')
-        .margin({ bottom: 8 })
-
-        Row({ space: 6 }) {
-          Text('节')
-            .fontSize(10)
-            .fontColor(TodoColors.tertiary)
-            .width(18)
-          Text('开始')
-            .fontSize(10)
-            .fontColor(TodoColors.tertiary)
-            .layoutWeight(1)
-          Text('结束')
-            .fontSize(10)
-            .fontColor(TodoColors.tertiary)
-            .layoutWeight(1)
-          Text('停用')
-            .fontSize(10)
-            .fontColor(TodoColors.tertiary)
-            .width(46)
-            .textAlign(TextAlign.Center)
-        }
-        .width('100%')
-        .padding({ bottom: 2 })
-
-        Scroll() {
-          Column({ space: 2 }) {
-            ForEach(this.slots, (slot: PeriodSlot, index: number) => {
-              this.periodRow(slot, index)
-            }, (slot: PeriodSlot) => `${slot.period}-${this.revision}`)
-          }
-          .width('100%')
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .align(Alignment.TopStart)
-        .scrollBar(BarState.Auto)
-
-        if (this.error.length > 0) {
-          Text(this.error)
-            .fontSize(12)
-            .fontColor(TodoColors.overdue)
-            .width('100%')
-            .margin({ top: 8 })
-        }
-
-        Row({ space: 10 }) {
-          Blank()
-          Button('取消')
-            .fontColor(this.store.isDark() ? TodoColors.textDark : TodoColors.text)
-            .backgroundColor(glassColor(this.store.isDark()))
-            .borderRadius(12)
-            .systemMaterial(glassMaterial(this.store.isDark()))
-            .onClick(() => this.onClose())
-          Button('保存')
-            .fontColor(Color.White)
-            .backgroundColor(TodoColors.accent)
-            .borderRadius(12)
-            .systemMaterial(glassMaterial(this.store.isDark()))
-            .onClick(() => this.save())
-        }
-        .width('100%')
-        .padding({ top: 12 })
       }
-      .width('92%')
-      .constraintSize({ maxWidth: 480, maxHeight: '88%' })
-      .padding(24)
-      .backgroundColor(glassColor(this.store.isDark()))
-      .borderRadius(24)
-      .systemMaterial(dialogMaterial(this.store.isDark()))
-      .transition(TransitionEffect.OPACITY
-        .combine(TransitionEffect.scale({ x: 0.94, y: 0.94 }))
-        .combine(TransitionEffect.translate({ y: 16 }))
-        .animation({ duration: 200, curve: Curve.Friction }))
+      .width('100%')
+      .padding({ bottom: 8 })
+
+      Text('课表按节次显示，课程时间由这里推导。关闭开关即停用该节（00:00-00:00），停用节不显示也不参与时间重叠校验。')
+        .fontSize(11)
+        .fontColor(textTertiary(this.dark()))
+        .lineHeight(17)
+        .width('100%')
+        .margin({ bottom: 10 })
+
+      Row({ space: 8 }) {
+        Button('末尾加一节', { type: ButtonType.Capsule })
+          .fontSize(11.5)
+          .height(36)
+          .fontColor(accentPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+          .layoutWeight(1)
+          .onClick(() => this.appendSlot())
+        Button('删除最后一节', { type: ButtonType.Capsule })
+          .fontSize(11.5)
+          .height(36)
+          .fontColor(textPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(controlBg(this.dark(), this.immersive()))
+          .layoutWeight(1)
+          .onClick(() => this.removeSlot())
+        Button('恢复默认', { type: ButtonType.Capsule })
+          .fontSize(11.5)
+          .height(36)
+          .fontColor(textPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(controlBg(this.dark(), this.immersive()))
+          .layoutWeight(1)
+          .onClick(() => this.restoreDefault())
+      }
+      .width('100%')
+      .margin({ bottom: 10 })
+
+      Row({ space: 6 }) {
+        Text('节')
+          .fontSize(10.5)
+          .fontColor(textTertiary(this.dark()))
+          .width(20)
+        Text('开始')
+          .fontSize(10.5)
+          .fontColor(textTertiary(this.dark()))
+          .layoutWeight(1)
+        Text('结束')
+          .fontSize(10.5)
+          .fontColor(textTertiary(this.dark()))
+          .layoutWeight(1)
+        Text('启用')
+          .fontSize(10.5)
+          .fontColor(textTertiary(this.dark()))
+          .width(46)
+          .textAlign(TextAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 10, right: 8, bottom: 4 })
+
+      Scroll() {
+        Column({ space: 6 }) {
+          ForEach(this.slots, (slot: PeriodSlot, index: number) => {
+            this.periodRow(slot, index)
+          }, (slot: PeriodSlot) => `${slot.period}-${this.revision}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+        }
+        .width('100%')
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Auto)
+
+      if (this.error.length > 0) {
+        Text(this.error)
+          .fontSize(12)
+          .fontColor(overduePrimary(this.dark()))
+          .width('100%')
+          .margin({ top: 8 })
+      }
+
+      Row({ space: 10 }) {
+        Blank()
+        Button('取消', { type: ButtonType.Capsule })
+          .height(42)
+          .fontSize(14)
+          .fontColor(textPrimary(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .backgroundColor(controlBg(this.dark(), this.immersive()))
+          .padding({ left: 20, right: 20 })
+          .onClick(() => this.onClose())
+        Button('保存', { type: ButtonType.Capsule })
+          .height(42)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(accentPrimary(this.dark()))
+          .padding({ left: 24, right: 24 })
+          .onClick(() => this.save())
+      }
+      .width('100%')
+      .padding({ top: 14 })
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 20, right: 20, top: 8, bottom: 22 })
+    .backgroundColor(Color.Transparent)
   }
 }

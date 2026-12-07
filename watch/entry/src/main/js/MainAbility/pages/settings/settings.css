@@ -1,0 +1,114 @@
+.container {
+    width: 100%;
+    height: 100%;
+    padding: 32px 26px 24px;
+    flex-direction: column;
+    background-color: #080B12;
+}
+
+.header {
+    width: 100%;
+    height: 62px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+}
+
+.app-name {
+    color: #F5F7FF;
+    font-size: 22px;
+}
+
+.date {
+    margin-top: 2px;
+    color: #8D96AA;
+    font-size: 13px;
+}
+
+.tabs {
+    width: 100%;
+    height: 48px;
+    margin-top: 12px;
+    padding: 4px;
+    align-items: center;
+    justify-content: space-between;
+    border-radius: 16px;
+    background-color: #121722;
+}
+
+.tab {
+    width: 33.3%;
+    height: 38px;
+    border-radius: 12px;
+    color: #8D96AA;
+    font-size: 15px;
+    text-align: center;
+}
+
+.tab-active {
+    color: #FFFFFF;
+    background-color: #2B6CE0;
+}
+
+.content-list {
+    width: 100%;
+    flex: 1;
+    margin-top: 8px;
+}
+
+.settings-section {
+    width: 100%;
+}
+
+.settings-body {
+    width: 100%;
+    padding: 8px 2px 16px;
+    flex-direction: column;
+}
+
+.section-title {
+    margin-top: 10px;
+    margin-bottom: 6px;
+    color: #F5F7FF;
+    font-size: 15px;
+}
+
+.setting-hint {
+    margin-bottom: 6px;
+    color: #8D96AA;
+    font-size: 12px;
+}
+
+.setting-input {
+    width: 100%;
+    height: 42px;
+    padding: 0 10px;
+    border-radius: 10px;
+    color: #FFFFFF;
+    background-color: #1B2331;
+    font-size: 13px;
+}
+
+.primary-button {
+    width: 100%;
+    height: 44px;
+    margin-top: 16px;
+    radius: 14px;
+    background-color: #2B6CE0;
+    color: #FFFFFF;
+    font-size: 15px;
+}
+
+.footer {
+    width: 100%;
+    height: 50px;
+    padding-top: 6px;
+    justify-content: center;
+}
+
+.status {
+    width: 100%;
+    color: #A6AFC0;
+    font-size: 12px;
+    text-align: center;
+}

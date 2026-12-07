@@ -1,0 +1,15 @@
+require('../tools/test-runtime.cjs');
+const assert = require('assert');
+const { wallpaperOverlay, isWallpaperPath } = require('../entry/src/main/ets/service/Wallpaper.ets');
+const { quickDueTime } = require('../entry/src/main/ets/common/DateUtils.ets');
+assert.strictEqual(wallpaperOverlay(false, 0), '#FFFAFAFA');
+assert.strictEqual(wallpaperOverlay(false, 100), '#00FAFAFA');
+assert.strictEqual(wallpaperOverlay(true, 50), '#80000000');
+assert.strictEqual(wallpaperOverlay(true, 1000), '#00000000');
+assert.strictEqual(isWallpaperPath('/app/files/university_wallpaper_123', '/app/files'), true);
+assert.strictEqual(isWallpaperPath('/app/files/university_wallpaper_../secret', '/app/files'), false);
+assert.strictEqual(isWallpaperPath('/other/image', '/app/files'), false);
+const now = new Date(2026, 0, 31, 13, 20);
+assert.strictEqual(quickDueTime(now, 1), '2026-02-01 18:00');
+assert.strictEqual(quickDueTime(now, 0), '2026-01-31 18:00');
+console.log('壁纸路径与快捷日期测试通过');

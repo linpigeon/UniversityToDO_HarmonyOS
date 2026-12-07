@@ -84,9 +84,19 @@ export function computeWeekNumber(date: Date, termStartDate: string): number | n
     return null;
   }
   const days = Math.round((mondayOf(date).getTime() - mondayOf(new Date(term)).getTime()) / 86400000);
-  return Math.max(1, Math.floor(days / 7) + 1);
+  if (days < 0) {
+    return null;
+  }
+  return Math.floor(days / 7) + 1;
 }
 
 export function createId(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${Math.floor(Math.random() * 0xFFFFFF).toString(36)}`;
+}
+
+export function quickDueTime(now: Date, days: number): string {
+  const date = new Date(now.getTime());
+  date.setDate(date.getDate() + days);
+  date.setHours(18, 0, 0, 0);
+  return toInputDateTime(date.getTime());
 }

@@ -1,0 +1,16 @@
+require('../tools/test-runtime.cjs');
+const assert = require('assert');
+const { parseGitCodeRelease, compareVersions } = require('../entry/src/main/ets/service/UpdateMetadata.ets');
+assert.strictEqual(compareVersions('v1.10.0', '1.9.9'), 1);
+assert.strictEqual(compareVersions('v1.0.1', '1.0.1'), 0);
+assert.strictEqual(compareVersions('v1.0.0-beta', '1.0.0'), -1);
+const json = JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://gitcode.com/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/download/v1.5.0/app.hap' }] });
+assert.strictEqual(parseGitCodeRelease(json, '1.4.7').version, '1.5.0');
+assert.strictEqual(parseGitCodeRelease(json, '1.5.0'), null);
+assert.strictEqual(parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'setup.exe' }] }), '1.4.7'), null);
+assert.throws(() => parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://evil.example/app.hap' }] }), '1.4.7'));
+assert.throws(() => parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://gitcode.com/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/download/../app.hap' }] }), '1.4.7'));
+assert.throws(() => parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://gitcode.com/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/download/v1.5.0/app.apk' }] }), '1.4.7'));
+assert.throws(() => parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://gitcode.com/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/download/v1.5.0/app.hap?x=1' }] }), '1.4.7'));
+assert.throws(() => parseGitCodeRelease(JSON.stringify({ tag_name: 'v1.5.0', assets: [{ name: 'app.hap', browser_download_url: 'https://gitcode.com/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/download/v1.5.0/app.hap#top' }] }), '1.4.7'));
+console.log('更新元数据测试通过');

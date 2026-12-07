@@ -62,6 +62,9 @@ type YktProgressValue = number | YktProgress;
 export class YktSyncResult {
   items: TodoItem[] = [];
   warnings: string[] = [];
+  canReplace: boolean = true;
+  courseSignatures: Record<string, string> = {};
+  courseFullSyncedAt: Record<string, number> = {};
 }
 
 interface ChaoxingCourseData {
@@ -94,6 +97,14 @@ interface YktCourseListData {
 
 interface YktCourseListResponse {
   data?: YktCourseListData;
+}
+
+interface YktArchiveData {
+  classrooms?: YktArchivedClassroom[];
+}
+
+interface YktArchiveResponse {
+  data?: YktArchiveData;
 }
 
 interface YktLogData {
@@ -157,8 +168,15 @@ function delay(milliseconds: number): Promise<void> {
 }
 
 export class SyncService {
-  async syncYkt(cookie: string, term: number, universityId: number): Promise<YktSyncResult> {
+  async syncYkt(cookie: string, term: number, universityId: number, previous: TodoItem[],
+    previousSignatures: Record<string, string>, fullSyncedAt: Record<string, number>): Promise<YktSyncResult> {
     const result = new YktSyncResult();
+    for (const key of Object.keys(previousSignatures)) {
+      result.courseSignatures[key] = previousSignatures[key];
+    }
+    for (const key of Object.keys(fullSyncedAt)) {
+      result.courseFullSyncedAt[key] = fullSyncedAt[key];
+    }
     const base = 'https://changjiang.yuketang.cn';
     const headers: Record<string, string> = { 'xtbz': 'ykt' };
     const courseText = await NetworkClient.get(`${base}/v2/api/web/courses/list?identity=2`, cookie, `${base}/`, headers);
@@ -169,9 +187,39 @@ export class SyncService {
     }
     const courses = courseList.filter((course: YktCourse) =>
       flexibleNumber(course.term) === term && flexibleNumber(course.classroom_id) !== null);
+    try {
+      const archiveText = await NetworkClient.get(`${base}/v2/api/web/classroom_archive`, cookie, `${base}/`, headers);
+      const archived = (JSON.parse(archiveText) as YktArchiveResponse).data?.classrooms ?? [];
+      for (const classroom of archived) {
+        const classroomId = flexibleNumber(classroom.id);
+        if (flexibleNumber(classroom.term) !== term || classroomId === null ||
+          courses.some((course: YktCourse) => flexibleNumber(course.classroom_id) === classroomId)) {
+          continue;
+        }
+        const course: YktCourse = {
+          classroom_id: classroomId,
+          name: classroom.name,
+          term: classroom.term,
+          course: classroom.course
+        };
+        courses.push(course);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.indexOf('登录态') >= 0) {
+        throw error;
+      }
+      result.warnings.push(`归档课程读取失败（${this.errorReason(error)}）`);
+    }
+    if (courses.length === 0) {
+      result.canReplace = false;
+      result.items = previous;
+      result.warnings.push('当前学期接口返回 0 门课程，已保留雨课堂缓存');
+      return result;
+    }
     for (const course of courses) {
       const classroomId = flexibleNumber(course.classroom_id) ?? 0;
       const courseName = course.name ?? '雨课堂课程';
+      const cached = previous.filter((item: TodoItem) => item.classroomId === classroomId);
       let activities: YktActivity[] = [];
       try {
         const logText = await NetworkClient.get(
@@ -186,29 +234,41 @@ export class SyncService {
         if (error instanceof Error && error.message.indexOf('登录态') >= 0) {
           throw error;
         }
-        result.warnings.push(`${courseName}：学习日志读取失败（${this.errorReason(error)}）`);
+        result.warnings.push(`${courseName}：学习日志读取失败，已保留该课缓存（${this.errorReason(error)}）`);
+        result.items.push(...cached);
         await delay(200);
         continue;
       }
 
+      const signature = this.activitySignature(activities);
+      const signatureKey = `${classroomId}`;
+      const hasChapterTask = activities.some((activity: YktActivity) => activity.type === 5 || activity.type === 19);
+      const fullRequired = result.courseSignatures[signatureKey] !== signature || cached.length === 0 ||
+        Date.now() - (result.courseFullSyncedAt[signatureKey] ?? 0) >= 86400000;
       let chapters: YktChapter[] = [];
+      let chaptersOk = !hasChapterTask || !fullRequired;
       let progress: Record<string, YktProgressValue> = {};
-      if (activities.some((activity: YktActivity) => activity.type === 5 || activity.type === 19)) {
-        await delay(200);
-        try {
-          const chapterText = await NetworkClient.get(
-            `${base}/mooc-api/v1/lms/learn/course/chapter?cid=${classroomId}&term=latest&uv_id=${universityId}&classroom_id=${classroomId}`,
-            cookie, `${base}/`, headers);
-          const chapterList = (JSON.parse(chapterText) as YktChapterResponse).data?.course_chapter;
-          if (!Array.isArray(chapterList)) {
-            throw new Error('章节信息返回格式异常');
+      let progressLoaded = false;
+      if (hasChapterTask) {
+        if (fullRequired) {
+          await delay(200);
+          try {
+            const chapterText = await NetworkClient.get(
+              `${base}/mooc-api/v1/lms/learn/course/chapter?cid=${classroomId}&term=latest&uv_id=${universityId}&classroom_id=${classroomId}`,
+              cookie, `${base}/`, headers);
+            const chapterList = (JSON.parse(chapterText) as YktChapterResponse).data?.course_chapter;
+            if (!Array.isArray(chapterList)) {
+              throw new Error('章节信息返回格式异常');
+            }
+            chapters = chapterList;
+            chaptersOk = true;
+            result.courseFullSyncedAt[signatureKey] = Date.now();
+          } catch (error) {
+            if (error instanceof Error && error.message.indexOf('登录态') >= 0) {
+              throw error;
+            }
+            result.warnings.push(`${courseName}：章节信息读取失败（${this.errorReason(error)}）`);
           }
-          chapters = chapterList;
-        } catch (error) {
-          if (error instanceof Error && error.message.indexOf('登录态') >= 0) {
-            throw error;
-          }
-          result.warnings.push(`${courseName}：章节信息读取失败（${this.errorReason(error)}）`);
         }
         await delay(200);
         try {
@@ -226,6 +286,7 @@ export class SyncService {
             throw new Error('作业进度返回格式异常');
           }
           progress = schedules;
+          progressLoaded = true;
         } catch (error) {
           if (error instanceof Error && error.message.indexOf('登录态') >= 0) {
             throw error;
@@ -234,10 +295,24 @@ export class SyncService {
         }
       }
       for (const activity of activities) {
-        const mapped = this.mapYktActivity(activity, course, classroomId, universityId, chapters, progress);
+        const mapped = this.mapYktActivity(activity, course, classroomId, universityId, chapters, progress, cached);
         if (mapped) {
+          const cachedItem = cached.find((item: TodoItem) => item.id === mapped.id || item.title === mapped.title);
+          if (cachedItem) {
+            mapped.dueAt = mapped.dueAt ?? cachedItem.dueAt;
+            mapped.publishedAt = mapped.publishedAt ?? cachedItem.publishedAt;
+            if (!progressLoaded && mapped.kind === TodoKind.Homework) {
+              mapped.status = cachedItem.status;
+              mapped.done = cachedItem.done;
+              mapped.total = cachedItem.total;
+              mapped.score = cachedItem.score;
+            }
+          }
           result.items.push(mapped);
         }
+      }
+      if (chaptersOk) {
+        result.courseSignatures[signatureKey] = signature;
       }
       await delay(200);
     }
@@ -248,8 +323,23 @@ export class SyncService {
     return error instanceof Error ? error.message : `${error}`;
   }
 
+  private activitySignature(activities: YktActivity[]): string {
+    const content = activities.filter((activity: YktActivity) => activity.type === 5 || activity.type === 19)
+      .map((activity: YktActivity): string =>
+        `${flexibleNumber(activity.id) ?? ''}|${activity.type ?? ''}|${cleanHtml(activity.title ?? '')}|` +
+        `${flexibleNumber(activity.create_time) ?? ''}|${flexibleNumber(activity.content?.leaf_id) ?? ''}|` +
+        `${flexibleNumber(activity.content?.score_d) ?? ''}`)
+      .join('\n');
+    let hash = 2166136261;
+    for (let index = 0; index < content.length; index++) {
+      hash = Math.imul(hash ^ content.charCodeAt(index), 16777619) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  }
+
   private mapYktActivity(activity: YktActivity, course: YktCourse, classroomId: number,
-    universityId: number, chapters: YktChapter[], progress: Record<string, YktProgressValue>): TodoItem | null {
+    universityId: number, chapters: YktChapter[], progress: Record<string, YktProgressValue>,
+    cached: TodoItem[]): TodoItem | null {
     if (activity.type !== 5 && activity.type !== 9 && activity.type !== 19) {
       return null;
     }
@@ -260,8 +350,10 @@ export class SyncService {
     if (id <= 0 || title.length === 0 || (activity.type !== 9 && originalLeafId <= 0)) {
       return null;
     }
-    const chapterLeaf = activity.type === 9 ? null : this.findChapterLeaf(chapters, title);
-    const progressLeafId = flexibleNumber(chapterLeaf?.id) ?? originalLeafId;
+    const cachedItem: TodoItem | undefined = activity.type === 9 ? undefined : cached.find((item: TodoItem) => item.title === title);
+    const cachedLeafId: number = cachedItem ? Number(cachedItem.id.substring(cachedItem.id.lastIndexOf('-') + 1)) : 0;
+    const chapterLeaf: YktLeaf | null = activity.type === 9 ? null : this.findChapterLeaf(chapters, title);
+    const progressLeafId = flexibleNumber(chapterLeaf?.id) ?? (cachedLeafId > 0 ? cachedLeafId : originalLeafId);
     const item = new TodoItem();
     item.kind = activity.type === 9 ? TodoKind.Announcement : TodoKind.Homework;
     item.id = activity.type === 9 ? `ann-${classroomId}-${id}` : `hw-${classroomId}-${progressLeafId}`;
