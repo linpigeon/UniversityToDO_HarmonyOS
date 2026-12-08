@@ -1,7 +1,7 @@
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { AppStore } from '../viewmodel/AppStore';
-import { TodoColors, accentPrimary, overduePrimary, textPrimary, textSecondary, textTertiary } from './Theme';
+import { accentFill, accentPrimary, overduePrimary, textPrimary, textSecondary, textTertiary } from './Theme';
 import {
   cardBg,
   cardBlur,
@@ -175,7 +175,7 @@ export struct ScheduleTextImportView {
             .height('100%')
             .fontSize(12)
             .fontColor(this.textColor())
-            .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+            .placeholderColor(textTertiary(this.dark()))
             .backgroundColor(Color.Transparent)
             .padding(14)
             .onChange((value: string) => this.text = value)
@@ -217,7 +217,7 @@ export struct ScheduleTextImportView {
             .fontSize(13.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(accentPrimary(this.dark()))
+            .backgroundColor(accentFill(this.dark()))
             .enabled(!this.busy)
             .onClick(() => this.importText())
         }

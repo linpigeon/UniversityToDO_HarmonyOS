@@ -2,7 +2,7 @@
   "string": [
     {
       "name": "module_desc",
-      "value": "大学事项综合待办主模块"
+      "value": "UniversityToDo 主模块"
     },
     {
       "name": "EntryAbility_desc",
@@ -10,7 +10,7 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "大学事项综合待办"
+      "value": "UniversityToDo"
     }
   ]
 }

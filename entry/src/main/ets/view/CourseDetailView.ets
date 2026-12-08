@@ -3,6 +3,7 @@ import { CourseSummary } from '../model/Course';
 import {
   TodoColors,
   TodoRadius,
+  accentFill,
   accentPrimary,
   successPrimary,
   textPrimary,
@@ -151,7 +152,7 @@ export struct CourseDetailView {
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(accentPrimary(this.store.isDark()))
+            .backgroundColor(accentFill(this.store.isDark()))
             .onClick(() => this.openSafeUrl(
               `https://mooc1-2.chaoxing.com/visit/stucoursemiddle?courseid=${this.course.courseId}&clazzid=${this.course.clazzId}&vc=1&cpi=${this.course.personId}`))
         }

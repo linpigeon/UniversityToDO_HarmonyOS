@@ -5,7 +5,7 @@ import { P2pClient, Message, Builder, validFingerprint } from '../wear-lite.js';
 const BUNDLE_KEY = 'university_phone_bundle';
 const FINGERPRINT_KEY = 'university_phone_fingerprint';
 const SNAPSHOT_KEY = 'university_watch_snapshot';
-const DEFAULT_BUNDLE = 'com.CompanyName.UniversityTodos';
+const DEFAULT_BUNDLE = 'com.example.universityreminder.merged';
 
 const WAIT_TIMEOUT_MS = 15000;
 

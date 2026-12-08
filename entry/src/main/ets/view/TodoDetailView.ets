@@ -4,9 +4,12 @@ import { formatFullDateTime, remainingText } from '../common/DateUtils';
 import {
   TodoColors,
   TodoRadius,
+  accentFill,
   accentPrimary,
   borderHairline,
+  overdueFill,
   overduePrimary,
+  starColor,
   successPrimary,
   textPrimary,
   textSecondary,
@@ -169,7 +172,7 @@ export struct TodoDetailView {
                 Text(this.store.isStarred(this.item) ? '★' : '☆')
                   .fontSize(19)
                   .fontColor(this.store.isStarred(this.item)
-                    ? '#E5A100'
+                    ? starColor(this.store.isDark())
                     : textTertiary(this.store.isDark()))
               }
               .width(34)
@@ -315,7 +318,7 @@ export struct TodoDetailView {
               .fontSize(13.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.store.isStarred(this.item)
-                ? '#E5A100'
+                ? starColor(this.store.isDark())
                 : (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft))
               .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
               .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
@@ -351,7 +354,7 @@ export struct TodoDetailView {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
-              .backgroundColor(accentPrimary(this.store.isDark()))
+              .backgroundColor(accentFill(this.store.isDark()))
               .onClick(() => this.openSafeUrl(this.item.sourceUrl))
           }
 
@@ -387,7 +390,7 @@ export struct TodoDetailView {
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Color.White)
-                  .backgroundColor(overduePrimary(this.store.isDark()))
+                  .backgroundColor(overdueFill(this.store.isDark()))
                   .onClick(() => {
                     const target = this.item;
                     this.confirmDeleteId = '';

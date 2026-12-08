@@ -153,4 +153,4 @@ watch/                     GT6 独立轻量 JS/FA 工程
 
 ## 当前版本
 
-`1.6.2`（`versionCode: 10602`）
+`1.7`（`versionCode: 1007000`）

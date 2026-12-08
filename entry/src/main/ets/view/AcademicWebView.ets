@@ -3,7 +3,7 @@ import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
 import { AcademicService } from '../service/AcademicService';
 import { WebSessionService } from '../service/WebSessionService';
-import { TodoColors, accentPrimary, overduePrimary, textPrimary, textTertiary } from './Theme';
+import { TodoColors, accentFill, accentPrimary, overduePrimary, textPrimary, textSecondary } from './Theme';
 import {
   cardBg,
   cardBlur,
@@ -277,7 +277,7 @@ export struct AcademicWebView {
         Text(this.message)
           .fontSize(11)
           .fontColor(this.message.indexOf('失败') >= 0 || this.message.indexOf('超时') >= 0
-            ? overduePrimary(this.dark()) : textTertiary(this.dark()))
+            ? overduePrimary(this.dark()) : textSecondary(this.dark()))
           .width('100%')
           .lineHeight(17)
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
@@ -285,15 +285,28 @@ export struct AcademicWebView {
           .borderColor(glassHighlightColor(this.dark(), this.immersive()))
           .borderRadius(12)
           .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-        Button(this.busy ? '读取中…' : (this.mode === 'exam' ? '读取全部考试' : '读取全部成绩与统计'), { type: ButtonType.Capsule })
-          .width('100%')
-          .height(42)
-          .fontSize(13.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor(this.busy ? textTertiary(this.dark()) : accentPrimary(this.dark()))
-          .enabled(!this.busy)
-          .onClick(() => this.start())
+        Row({ space: 10 }) {
+          Button('暂不读取', { type: ButtonType.Capsule })
+            .height(42)
+            .padding({ left: 16, right: 16 })
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(textSecondary(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .onClick(() => this.onClose())
+          Button(this.busy ? '读取中…' : (this.mode === 'exam' ? '读取全部考试' : '读取全部成绩与统计'), { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
+            .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
+            .enabled(!this.busy)
+            .onClick(() => this.start())
+        }
+        .width('100%')
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 16 })

@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { TodoItem, TodoKind, TodoPriority, TodoSource, TodoStatus } from '../model/TodoItem';
 import { CourseSummary } from '../model/Course';
@@ -7,10 +8,14 @@ import { formatDateTime, remainingText } from '../common/DateUtils';
 import {
   TodoColors,
   TodoRadius,
+  accentFill,
   accentPrimary,
   accentSoftBg,
   borderHairline,
+  overdueFill,
   overduePrimary,
+  starFill,
+  successFill,
   successPrimary,
   textPrimary,
   textSecondary,
@@ -212,7 +217,7 @@ export struct TodoListView {
       }
       .width(62)
       .height('100%')
-      .backgroundColor(successPrimary(this.store.isDark()))
+      .backgroundColor(successFill(this.store.isDark()))
       .onClick(() => {
         const wasDone = this.store.isDone(item);
         const isAnnouncement = item.kind === TodoKind.Announcement;
@@ -239,7 +244,7 @@ export struct TodoListView {
         }
         .width(62)
         .height('100%')
-        .backgroundColor(accentPrimary(this.store.isDark()))
+        .backgroundColor(accentFill(this.store.isDark()))
         .onClick(() => {
           const added = !this.store.isInMyDay(item);
           this.store.toggleMyDay(item);
@@ -260,7 +265,7 @@ export struct TodoListView {
       }
       .width(58)
       .height('100%')
-      .backgroundColor('#E5A100')
+      .backgroundColor(starFill(this.store.isDark()))
       .onClick(() => {
         this.store.toggleStar(item);
       })
@@ -279,7 +284,7 @@ export struct TodoListView {
         }
         .width(56)
         .height('100%')
-        .backgroundColor(overduePrimary(this.store.isDark()))
+        .backgroundColor(overdueFill(this.store.isDark()))
         .onClick(() => {
           this.confirmSwipeDelete(item);
         })
@@ -810,7 +815,7 @@ export struct TodoListView {
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(accentPrimary(this.store.isDark()))
+            .backgroundColor(accentFill(this.store.isDark()))
             .onClick(() => {
               this.sourceFilter = 'all';
               this.store.setSearchText('');
@@ -823,7 +828,7 @@ export struct TodoListView {
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(accentPrimary(this.store.isDark()))
+            .backgroundColor(accentFill(this.store.isDark()))
             .onClick(() => this.onEdit(null))
 
           Button('同步平台', { type: ButtonType.Capsule })
@@ -868,7 +873,7 @@ export struct TodoListView {
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor(accentPrimary(this.store.isDark()))
+        .backgroundColor(accentFill(this.store.isDark()))
         .onClick(() => this.store.synchronize())
     }
     .width('100%')
@@ -943,8 +948,8 @@ export struct TodoListView {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 6 }) {
               Circle()
-                .width(7)
-                .height(7)
+                .width(8)
+                .height(8)
                 .fill(this.store.isBusy
                   ? accentPrimary(this.store.isDark())
                   : successPrimary(this.store.isDark()))
@@ -1203,7 +1208,7 @@ export struct TodoListView {
         .height(56)
         .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
         .borderColor(this.store.useImmersiveGlass() ? '#4DFFFFFF' : '#00000000')
-        .backgroundColor(accentPrimary(this.store.isDark()))
+        .backgroundColor(accentFill(this.store.isDark()))
         .shadow({
           radius: 14,
           color: this.store.isDark() ? '#45000000' : '#300A59F7',
@@ -1213,8 +1218,7 @@ export struct TodoListView {
         .accessibilityText('新建待办')
         .onClick(() => this.onEdit(null))
         .transition(TransitionEffect.OPACITY
-          .combine(TransitionEffect.translate({ y: 16 }))
-          .animation({ duration: 160, curve: Curve.Friction }))
+          .animation({ curve: curves.springMotion(0.32, 0.88) }))
       }
     }
     .width('100%')

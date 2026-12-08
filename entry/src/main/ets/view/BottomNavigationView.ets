@@ -1,6 +1,6 @@
 import { curves } from '@kit.ArkUI';
-import { TodoColors, accentPrimary, borderHairline, textPrimary } from './Theme';
-import { glassBlurOptions, navBg, navBlur, navMaterial } from './Glass';
+import { TodoColors, accentPrimary, borderHairline, textSecondary } from './Theme';
+import { glassBlurOptions, navBg, navBlur, navMaterial, softAccentGlassBg } from './Glass';
 
 @Component
 export struct BottomNavigationView {
@@ -29,7 +29,7 @@ export struct BottomNavigationView {
 
   private sliderBg(): string {
     if (this.immersive) {
-      return this.dark ? '#38FFFFFF' : '#E6FFFFFF';
+      return this.dark ? softAccentGlassBg(true, true) : '#E6FFFFFF';
     }
     return this.dark ? TodoColors.accentSoftDark : TodoColors.accentSoft;
   }
@@ -39,17 +39,16 @@ export struct BottomNavigationView {
     Column({ space: 2 }) {
       SymbolGlyph(icon)
         .fontSize(22)
-        .fontColor([this.active === key ? accentPrimary(this.dark) : textPrimary(this.dark)])
-        .opacity(this.active === key ? 1 : 0.62)
+        .fontColor([this.active === key ? accentPrimary(this.dark) : textSecondary(this.dark)])
         .scale(this.active === key ? { x: 1.06, y: 1.06 } : { x: 1, y: 1 })
-        .animation({ duration: 200, curve: Curve.FastOutSlowIn })
+        .animation({ curve: curves.springMotion(0.32, 0.78) })
 
       Text(label)
         .fontSize(10.5)
         .fontWeight(this.active === key ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.active === key ? accentPrimary(this.dark) : textPrimary(this.dark))
-        .opacity(this.active === key ? 1 : 0.62)
+        .fontColor(this.active === key ? accentPrimary(this.dark) : textSecondary(this.dark))
         .maxLines(1)
+        .animation({ curve: curves.springMotion(0.32, 0.78) })
     }
     .layoutWeight(1)
     .height(54)

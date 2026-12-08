@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
@@ -5,10 +6,11 @@ import { looksLikeLoginPage } from '../service/ZhengfangParser';
 import { WebSessionService } from '../service/WebSessionService';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
-  textTertiary
+  textSecondary
 } from './Theme';
 import {
   cardBg,
@@ -240,7 +242,7 @@ export struct JwImportView {
             .fontColor(this.textColor())
           Text(this.hostLabel())
             .fontSize(10)
-            .fontColor(textTertiary(this.dark()))
+            .fontColor(textSecondary(this.dark()))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }
@@ -256,7 +258,11 @@ export struct JwImportView {
           .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .padding({ left: 12, right: 12 })
-          .onClick(() => this.credentialOpen = !this.credentialOpen)
+          .onClick(() => {
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+              this.credentialOpen = !this.credentialOpen;
+            });
+          })
       }
       .width('100%')
       .padding({ left: 10, right: 14, top: 10, bottom: 8 })
@@ -272,7 +278,7 @@ export struct JwImportView {
                 .height(40)
                 .fontSize(12)
                 .fontColor(this.textColor())
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -283,7 +289,7 @@ export struct JwImportView {
                 .height(40)
                 .fontSize(12)
                 .fontColor(this.textColor())
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -308,7 +314,7 @@ export struct JwImportView {
                 .height(36)
                 .fontSize(11.5)
                 .fontColor(Color.White)
-                .backgroundColor(accentPrimary(this.dark()))
+                .backgroundColor(accentFill(this.dark()))
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.fillCredential())
               Button('删除', { type: ButtonType.Capsule })
@@ -332,6 +338,7 @@ export struct JwImportView {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
 
       if (this.loading) {
@@ -342,11 +349,12 @@ export struct JwImportView {
             .color(accentPrimary(this.dark()))
           Text('正在加载页面…')
             .fontSize(11)
-            .fontColor(textTertiary(this.dark()))
+            .fontColor(textSecondary(this.dark()))
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 6, bottom: 6 })
         .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
 
       Column() {
@@ -401,24 +409,38 @@ export struct JwImportView {
             .borderColor(glassHighlightColor(this.dark(), this.immersive()))
             .borderRadius(12)
             .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
         }
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
-              .fontSize(14)
-              .fontColor([Color.White])
-            Text(this.busy ? '抓取中…' : '抓取当前页课表')
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
+        Row({ space: 10 }) {
+          Button('暂不导入', { type: ButtonType.Capsule })
+            .height(42)
+            .padding({ left: 16, right: 16 })
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(textSecondary(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .onClick(() => this.onClose())
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
+                .fontSize(14)
+                .fontColor([this.busy ? textSecondary(this.dark()) : Color.White])
+              Text(this.busy ? '抓取中…' : '抓取当前页课表')
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
+            }
           }
+          .layoutWeight(1)
+          .height(42)
+          .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
+          .enabled(!this.busy)
+          .accessibilityText('抓取当前页课表')
+          .onClick(() => this.capture())
         }
         .width('100%')
-        .height(42)
-        .backgroundColor(this.busy ? textTertiary(this.dark()) : accentPrimary(this.dark()))
-        .enabled(!this.busy)
-        .accessibilityText('抓取当前页课表')
-        .onClick(() => this.capture())
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 16 })

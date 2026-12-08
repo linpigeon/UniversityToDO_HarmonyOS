@@ -16,7 +16,7 @@ export class CourseLiveViewService {
       if (!probe && !await liveViewManager.isLiveViewEnabled()) {
         this.active = false;
         this.key = '';
-        return '实况窗未开启，请在系统设置中允许大学事项显示实况窗';
+        return '实况窗未开启，请在系统设置中允许 UniversityToDo 显示实况窗';
       }
       if (timeline === null) {
         if (!this.cleaned) {
@@ -64,7 +64,7 @@ export class CourseLiveViewService {
     } catch (error) {
       const code = (error as BusinessError).code;
       if (code === 1003500004) {
-        return '系统实况窗开关未开启（1003500004），请在系统设置中允许大学事项显示实况窗';
+        return '系统实况窗开关未开启（1003500004），请在系统设置中允许 UniversityToDo 显示实况窗';
       }
       if (code === 1003500005) {
         return '实况窗权益未生效（1003500005），请检查 AGC 场景权益和签名 Profile';
@@ -82,7 +82,7 @@ export class CourseLiveViewService {
       aliveTime: timeline.aliveSeconds,
       clickAction: await wantAgent.getWantAgent({
         wants: [{
-          bundleName: 'com.CompanyName.UniversityTodos',
+          bundleName: 'com.example.universityreminder.merged',
           abilityName: 'EntryAbility',
           parameters: { target: 'timetable' }
         }],

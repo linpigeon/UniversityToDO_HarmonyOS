@@ -3,6 +3,7 @@ import { PeriodSlot, ScheduleItem, WeekParity } from '../model/Schedule';
 import { Timetable } from '../service/Timetable';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
@@ -290,7 +291,7 @@ export struct ScheduleEditor {
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .padding({ left: 24, right: 24 })
           .onClick(() => { this.save(); })
       }

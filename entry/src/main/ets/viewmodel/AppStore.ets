@@ -51,6 +51,7 @@ import {
   watchText
 } from '../service/WatchSyncService';
 
+const GITHUB_REPO_PAGE: string = 'https://github.com/linpigeon/UniversityToDO_HarmonyOS';
 const SYNC_TIMEOUT_MS: number = 120000;
 const SYNC_TIMEOUT_SECONDS: number = 120;
 let cachedWallpaperKey: string = '';
@@ -423,6 +424,10 @@ export class AppStore {
 
   async openUpdateReleasePage(): Promise<void> {
     await this.openLink(GITCODE_RELEASE_PAGE);
+  }
+
+  async openGitHubRepoPage(): Promise<void> {
+    await this.openLink(GITHUB_REPO_PAGE);
   }
 
   isDark(): boolean {

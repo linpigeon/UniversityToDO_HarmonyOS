@@ -1,14 +1,14 @@
-import { uiMaterial } from '@kit.ArkUI';
+import { curves, uiMaterial } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { academicYearOptions, termDateText } from '../service/AcademicPicker';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   overduePrimary,
   successPrimary,
   textPrimary,
-  textSecondary,
-  textTertiary
+  textSecondary
 } from './Theme';
 import {
   cardBg,
@@ -23,6 +23,7 @@ import {
   softAccentGlassBg,
   subSurfaceBg
 } from './Glass';
+import { LegalDocKind, LegalDocumentView } from './LegalDocumentView';
 
 @Component
 export struct OnboardingView {
@@ -37,6 +38,21 @@ export struct OnboardingView {
   @State private jwUrl: string = '';
   @State private message: string = '';
   @State private saving: boolean = false;
+  @State private legalDocVisible: boolean = false;
+  @State private legalDocKind: LegalDocKind = 'agreement';
+
+  private openLegalDoc(kind: LegalDocKind): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.legalDocKind = kind;
+      this.legalDocVisible = true;
+    });
+  }
+
+  private closeLegalDoc(): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.legalDocVisible = false;
+    });
+  }
 
   aboutToAppear(): void {
     const term = this.store.settings.term;
@@ -123,7 +139,9 @@ export struct OnboardingView {
     }
     this.message = '';
     if (this.step < 3) {
-      this.step++;
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+        this.step++;
+      });
     } else {
       this.onClose();
     }
@@ -147,7 +165,7 @@ export struct OnboardingView {
         } else {
           SymbolGlyph($r('sys.symbol.chevron_right'))
             .fontSize(15)
-            .fontColor([textTertiary(this.dark())])
+            .fontColor([textSecondary(this.dark())])
         }
       }
       .width('100%')
@@ -164,7 +182,31 @@ export struct OnboardingView {
   }
 
   build() {
-    Column({ space: 16 }) {
+    Stack() {
+      Column({ space: 16 }) {
+      Row({ space: 8 }) {
+        Text('使用即代表您已阅读并同意')
+          .fontSize(11)
+          .fontColor(textSecondary(this.dark()))
+        Text('《用户协议》')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .padding({ top: 4, bottom: 4 })
+          .onClick(() => this.openLegalDoc('agreement'))
+        Text('与')
+          .fontSize(11)
+          .fontColor(textSecondary(this.dark()))
+        Text('《隐私政策》')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .padding({ top: 4, bottom: 4 })
+          .onClick(() => this.openLegalDoc('privacy'))
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
+
       Row({ space: 12 }) {
         Column() {
           SymbolGlyph($r('sys.symbol.checkmark_circle'))
@@ -175,23 +217,23 @@ export struct OnboardingView {
         .height(40)
         .borderRadius(20)
         .justifyContent(FlexAlign.Center)
-        .linearGradient({ angle: 135, colors: [['#4C8DFF', 0], ['#0A59F7', 1]] })
+        .linearGradient({ angle: 135, colors: [['#1B5AE0', 0], ['#084AD4', 1]] })
 
         Column({ space: 2 }) {
           Text('新手引导')
             .fontSize(21)
             .fontWeight(FontWeight.Medium)
             .fontColor(textPrimary(this.dark()))
-          Text('大学事项综合待办')
+          Text('UniversityToDo')
             .fontSize(11)
-            .fontColor(textTertiary(this.dark()))
+            .fontColor(textSecondary(this.dark()))
         }
         .alignItems(HorizontalAlign.Start)
 
         Blank()
 
         Button({ type: ButtonType.Capsule }) {
-          Text('跳过')
+          Text('先本地使用')
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(textSecondary(this.dark()))
@@ -223,7 +265,7 @@ export struct OnboardingView {
 
         Text(this.step < 3 ? `第 ${this.step + 1} / 3 步` : '已完成配置')
           .fontSize(12)
-          .fontColor(textTertiary(this.dark()))
+          .fontColor(textSecondary(this.dark()))
           .width('100%')
       }
       .width('100%')
@@ -232,14 +274,84 @@ export struct OnboardingView {
         Column({ space: 16 }) {
           if (this.step === 0) {
             Column({ space: 12 }) {
-              Text('欢迎使用大学事项')
+              Text('欢迎使用 UniversityToDo')
                 .fontSize(23)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('几步完成学期设置和平台登录，即可查看课程、作业与考试。所有设置以后都可以修改，也可以直接跳过。')
+              Text('无需登录任何第三方平台，即可立即使用本地待办、课表管理与日程提醒。如需同步雨课堂、学习通、批改网、教务或统一认证，均为可选项，可随时在设置中按需开启。')
                 .fontSize(14)
                 .lineHeight(24)
                 .fontColor(textSecondary(this.dark()))
+
+              Column({ space: 6 }) {
+                Text('应用名称：UniversityToDo')
+                  .fontSize(12)
+                  .fontColor(textSecondary(this.dark()))
+                Text('开发者：Linpigeon、Max')
+                  .fontSize(12)
+                  .fontColor(textSecondary(this.dark()))
+                Text('公司 / 运营主体：老牧师')
+                  .fontSize(12)
+                  .fontColor(textSecondary(this.dark()))
+              }
+              .width('100%')
+              .padding(12)
+              .alignItems(HorizontalAlign.Start)
+              .borderRadius(14)
+              .backgroundColor(this.inputBackground())
+
+              Button({ type: ButtonType.Capsule }) {
+                Text('跳过登录，先本地使用')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.dark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
+              }
+              .width('100%')
+              .height(42)
+              .borderWidth(this.immersive() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+              .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+              .enabled(!this.saving)
+              .onClick(() => this.onClose())
+
+              Row({ space: 8 }) {
+                Button({ type: ButtonType.Capsule }) {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.doc_text'))
+                      .fontSize(14)
+                      .fontColor([this.dark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft])
+                    Text('《用户协议》')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.dark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
+                  }
+                }
+                .layoutWeight(1)
+                .height(38)
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+                .onClick(() => this.openLegalDoc('agreement'))
+
+                Button({ type: ButtonType.Capsule }) {
+                  Row({ space: 5 }) {
+                    SymbolGlyph($r('sys.symbol.shield_checkered'))
+                      .fontSize(14)
+                      .fontColor([this.dark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft])
+                    Text('《隐私政策》')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.dark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
+                  }
+                }
+                .layoutWeight(1)
+                .height(38)
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+                .onClick(() => this.openLegalDoc('privacy'))
+              }
+              .width('100%')
             }
             .width('100%')
             .padding(18)
@@ -250,13 +362,14 @@ export struct OnboardingView {
             .backgroundColor(this.cardBackground())
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .systemMaterial(this.cardMat())
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.step === 1) {
             Column({ space: 14 }) {
-              Text('设置学期与教务')
+              Text('设置学期与教务（可选）')
                 .fontSize(20)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('选择当前课表所属学年、学期和第一周的星期一。教务地址可稍后在设置中填写。')
+              Text('选择当前课表所属学年、学期和第一周的星期一。教务地址为可选项，课表也支持本地手动添加或文本导入，所有设置可稍后修改。')
                 .fontSize(13)
                 .lineHeight(21)
                 .fontColor(textSecondary(this.dark()))
@@ -324,9 +437,9 @@ export struct OnboardingView {
               }
               .width('100%')
 
-              TextInput({ text: this.jwUrl, placeholder: '学校教务登录地址（https://）' })
+              TextInput({ text: this.jwUrl, placeholder: '学校教务登录地址（可选，https://）' })
                 .fontColor(textPrimary(this.dark()))
-                .placeholderColor(textTertiary(this.dark()))
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(this.inputBackground())
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -344,19 +457,32 @@ export struct OnboardingView {
             .backgroundColor(this.cardBackground())
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .systemMaterial(this.cardMat())
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.step === 2) {
             Column({ space: 12 }) {
-              Text('登录学习平台')
+              Text('登录学习平台（可选）')
                 .fontSize(20)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('按需登录；没有账号的平台可以跳过。本地事项和课表无需登录也能使用。')
+              Text('所有第三方平台（雨课堂、学习通、批改网、教务、统一认证）登录均为可选项，无需登录即可直接创建本地待办、管理本地课表与使用提醒功能。')
                 .fontSize(13)
                 .lineHeight(21)
                 .fontColor(textSecondary(this.dark()))
               this.loginPlatformButton('ykt', '登录雨课堂', '雨课堂：已登录')
               this.loginPlatformButton('chaoxing', '登录学习通', '学习通：已登录')
               this.loginPlatformButton('pigai', '登录批改网', '批改网：已登录')
+              Button({ type: ButtonType.Capsule }) {
+                Text('跳过登录，先本地使用')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.dark()))
+              }
+              .width('100%')
+              .height(42)
+              .borderWidth(this.immersive() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+              .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+              .onClick(() => this.onClose())
             }
             .width('100%')
             .padding(18)
@@ -367,19 +493,20 @@ export struct OnboardingView {
             .backgroundColor(this.cardBackground())
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .systemMaterial(this.cardMat())
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else {
             Column({ space: 12 }) {
-              Text('开始使用')
+              Text('开始使用 UniversityToDo')
                 .fontSize(21)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('在事项页同步已登录平台；在课表页导入课程。考试、成绩和宿舍水电可从侧边菜单进入，通知权限可在设置中开启。')
+              Text('你可以立即创建本地待办、手动添加或文本导入课表；如需同步雨课堂、学习通、批改网或教务数据，可随时在“设置 → 平台账号与资料”按需登录。')
                 .fontSize(14)
                 .lineHeight(24)
                 .fontColor(textSecondary(this.dark()))
               Text('以后可在“设置 → 备份与关于”重新打开新手引导。')
                 .fontSize(13)
-                .fontColor(textTertiary(this.dark()))
+                .fontColor(textSecondary(this.dark()))
             }
             .width('100%')
             .padding(18)
@@ -390,6 +517,7 @@ export struct OnboardingView {
             .backgroundColor(this.cardBackground())
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .systemMaterial(this.cardMat())
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           }
         }
         .width('100%')
@@ -403,7 +531,31 @@ export struct OnboardingView {
           .fontSize(12)
           .fontColor(overduePrimary(this.dark()))
           .width('100%')
+          .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
+
+      Row({ space: 8 }) {
+        Text('使用即代表您已阅读并同意')
+          .fontSize(11)
+          .fontColor(textSecondary(this.dark()))
+        Text('《用户协议》')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .padding({ top: 4, bottom: 4 })
+          .onClick(() => this.openLegalDoc('agreement'))
+        Text('与')
+          .fontSize(11)
+          .fontColor(textSecondary(this.dark()))
+        Text('《隐私政策》')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .padding({ top: 4, bottom: 4 })
+          .onClick(() => this.openLegalDoc('privacy'))
+      }
+      .width('100%')
+      .justifyContent(FlexAlign.Center)
 
       Row({ space: 12 }) {
         if (this.step > 0) {
@@ -420,32 +572,52 @@ export struct OnboardingView {
           .backgroundColor(controlBg(this.dark(), this.immersive()))
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .enabled(!this.saving)
+          .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           .onClick(() => {
-            this.step--;
-            this.message = '';
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+              this.step--;
+              this.message = '';
+            });
           })
         }
 
         Button({ type: ButtonType.Capsule }) {
-          Text(this.step === 3 ? '完成' : this.saving ? '保存中…' : '下一步')
+          Text(this.step === 3 ? '立即开始本地使用' : this.saving ? '保存中…' : '下一步')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
         }
         .layoutWeight(1)
         .height(42)
-        .backgroundColor(accentPrimary(this.dark()))
+        .backgroundColor(accentFill(this.dark()))
         .enabled(!this.saving)
         .onClick(() => { this.next(); })
       }
       .width('100%')
     }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 20, right: 20, top: 24, bottom: 28 })
+      .alignItems(HorizontalAlign.Start)
+      .backgroundColor(sheetBg(this.dark(), this.immersive()))
+      .backgroundBlurStyle(sheetBlur(this.immersive()), glassBlurOptions(this.dark()))
+      .systemMaterial(sheetMaterial(this.dark(), this.immersive()))
+
+      if (this.legalDocVisible) {
+        Column() {
+          LegalDocumentView({
+            dark: this.dark(),
+            immersive: this.immersive(),
+            initialDoc: this.legalDocKind,
+            onClose: () => this.closeLegalDoc()
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
+      }
+    }
     .width('100%')
     .height('100%')
-    .padding({ left: 20, right: 20, top: 24, bottom: 28 })
-    .alignItems(HorizontalAlign.Start)
-    .backgroundColor(sheetBg(this.dark(), this.immersive()))
-    .backgroundBlurStyle(sheetBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .systemMaterial(sheetMaterial(this.dark(), this.immersive()))
   }
 }

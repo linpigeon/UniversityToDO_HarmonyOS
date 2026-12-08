@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
@@ -6,10 +7,11 @@ import { WebSessionService } from '../service/WebSessionService';
 import { WaterBill } from '../model/Utility';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
-  textTertiary
+  textSecondary
 } from './Theme';
 import {
   cardBg,
@@ -408,7 +410,11 @@ export struct WaterWebView {
           .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .padding({ left: 12, right: 12 })
-          .onClick(() => this.credentialOpen = !this.credentialOpen)
+          .onClick(() => {
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+              this.credentialOpen = !this.credentialOpen;
+            });
+          })
       }
       .width('100%')
       .padding({ left: 8, right: 14, top: 10, bottom: 8 })
@@ -420,7 +426,7 @@ export struct WaterWebView {
           Column({ space: 8 }) {
             Text('账密仅在你主动保存后写入本机安全存储；验证码仍需在官方页面完成。')
               .fontSize(10)
-              .fontColor(textTertiary(this.dark()))
+              .fontColor(textSecondary(this.dark()))
               .width('100%')
             Row({ space: 8 }) {
               TextInput({ text: this.accountInput, placeholder: '统一认证学工号' })
@@ -428,7 +434,7 @@ export struct WaterWebView {
                 .height(40)
                 .fontSize(12)
                 .fontColor(this.textColor())
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -439,7 +445,7 @@ export struct WaterWebView {
                 .height(40)
                 .fontSize(12)
                 .fontColor(this.textColor())
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -464,7 +470,7 @@ export struct WaterWebView {
                 .height(36)
                 .fontSize(11.5)
                 .fontColor(Color.White)
-                .backgroundColor(accentPrimary(this.dark()))
+                .backgroundColor(accentFill(this.dark()))
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.directLogin())
               Button('删除', { type: ButtonType.Capsule })
@@ -488,6 +494,7 @@ export struct WaterWebView {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
 
       Column() {
@@ -523,7 +530,7 @@ export struct WaterWebView {
       Column({ space: 8 }) {
         Text(this.message)
           .fontSize(11)
-          .fontColor(textTertiary(this.dark()))
+          .fontColor(textSecondary(this.dark()))
           .width('100%')
           .lineHeight(17)
           .padding({ left: 12, right: 12, top: 8, bottom: 8 })
@@ -531,15 +538,28 @@ export struct WaterWebView {
           .borderColor(glassHighlightColor(this.dark(), this.immersive()))
           .borderRadius(12)
           .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-        Button(this.busy ? '读取中…' : '读取本学期水费', { type: ButtonType.Capsule })
-          .width('100%')
-          .height(42)
-          .fontSize(13.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .backgroundColor(this.busy ? textTertiary(this.dark()) : accentPrimary(this.dark()))
-          .enabled(!this.busy)
-          .onClick(() => this.read())
+        Row({ space: 10 }) {
+          Button('暂不读取', { type: ButtonType.Capsule })
+            .height(42)
+            .padding({ left: 16, right: 16 })
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(textSecondary(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .onClick(() => this.onClose())
+          Button(this.busy ? '读取中…' : '读取本学期水费', { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
+            .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
+            .enabled(!this.busy)
+            .onClick(() => this.read())
+        }
+        .width('100%')
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 16 })

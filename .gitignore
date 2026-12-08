@@ -30,3 +30,5 @@ server/.env
 server/service-account.json
 server/data/
 agconnect-services.json
+.codeartsdoer/
+.security/

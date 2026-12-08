@@ -5,7 +5,7 @@ const { finishRestore } = require('../entry/src/main/ets/service/RestoreCompleti
 assert.strictEqual(selectIdentityName('', { jw: '教务姓名', ykt: '雨课堂姓名' }, { ykt: true }), '教务姓名');
 assert.strictEqual(selectIdentityName('自定义', { jw: '教务姓名' }, {}), '自定义');
 assert.strictEqual(selectIdentityName('', { ykt: '失效账号', chaoxing: '学习通姓名' }, { ykt: false, chaoxing: true }), '学习通姓名');
-assert.strictEqual(selectIdentityName('', { ykt: '失效账号' }, { ykt: false }), '大学事项');
+assert.strictEqual(selectIdentityName('', { ykt: '失效账号' }, { ykt: false }), 'UniversityToDo');
 (async () => {
   let reminders = false;
   const warnings = await finishRestore(async () => { throw Error('系统故障'); }, async () => { reminders = true; return '通知未启用'; });

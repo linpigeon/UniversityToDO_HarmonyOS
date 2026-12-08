@@ -1,7 +1,7 @@
 # 大学事项 HarmonyOS 项目交接文档
 
 > 整理日期：2026-12-07  
-> 当前应用版本：`1.6.2`（`versionCode: 10602`）  
+> 当前应用版本：`1.7`（`versionCode: 1007000`）  
 > 包名：`com.CompanyName.UniversityTodos`  
 > 当前分支：`integration/max-yang-ui`
 
