@@ -41,7 +41,7 @@ export async function showMarketUpdate(context: common.UIAbilityContext): Promis
 
 export async function downloadGitCodeUpdate(context: common.UIAbilityContext, url: string): Promise<string> {
   const path = `${context.cacheDir}/university-update-${Date.now()}.hap`;
-  const task = await request.downloadFile(context, { url: url, filePath: path, title: '大学事项更新', background: true });
+  const task = await request.downloadFile(context, { url: url, filePath: path, title: 'UniversityToDo 更新', background: true });
   return new Promise<string>((resolve: (value: string) => void, reject: (reason: Error) => void) => {
     let settled = false;
     const finishReject = (reason: Error): void => {

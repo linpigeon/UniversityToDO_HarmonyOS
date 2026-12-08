@@ -1,10 +1,10 @@
 {
   "app": {
-    "bundleName": "com.CompanyName.UniversityTodos",
-    "vendor": "UniversityTodos",
+    "bundleName": "com.example.universityreminder.merged",
+    "vendor": "老牧师",
     "version": {
-      "code": 10602,
-      "name": "1.6.2"
+      "code": 1007000,
+      "name": "1.7"
     }
   },
   "deviceConfig": {},

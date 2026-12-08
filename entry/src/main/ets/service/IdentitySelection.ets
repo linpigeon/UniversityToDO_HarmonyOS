@@ -4,5 +4,5 @@ export function selectIdentityName(custom: string, names: Record<string, string>
     const name = (names[source] ?? '').trim();
     if (name && (source === 'jw' || sessions[source] === true)) return name;
   }
-  return '大学事项';
+  return 'UniversityToDo';
 }

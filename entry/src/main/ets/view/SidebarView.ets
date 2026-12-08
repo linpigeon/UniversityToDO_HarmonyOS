@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { AppStore, NavigationItem } from '../viewmodel/AppStore';
 import {
   TodoColors,
@@ -141,7 +142,7 @@ export struct SidebarView {
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
           .textAlign(TextAlign.Center)
-          .linearGradient({ angle: 135, colors: [['#4C8DFF', 0], ['#6556D9', 1]] })
+          .linearGradient({ angle: 135, colors: [['#2B6BE6', 0], ['#5746CC', 1]] })
           .borderRadius(23)
         Column({ space: 3 }) {
           Text(this.store.displayUserName())
@@ -211,6 +212,7 @@ export struct SidebarView {
                 .backgroundColor(this.isItemSelected(item.key)
                   ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
                   : Color.Transparent)
+                .animation({ curve: curves.springMotion(0.32, 0.85) })
                 .onClick(() => {
                   this.store.selectNavigation(item.key);
                   this.onNavigate();
@@ -271,6 +273,7 @@ export struct SidebarView {
             ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
             : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
           .accessibilityText('设置')
+          .animation({ curve: curves.springMotion(0.32, 0.85) })
           .onClick(() => {
             this.store.openSettings();
             this.onNavigate();

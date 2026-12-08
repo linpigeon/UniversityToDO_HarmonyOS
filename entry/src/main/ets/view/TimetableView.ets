@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { PeriodSlot, ScheduleItem, WeekParity } from '../model/Schedule';
 import { Timetable } from '../service/Timetable';
@@ -5,6 +6,7 @@ import { CoursePalette, coursePaletteFor } from '../service/CourseColor';
 import { computeWeekNumber, dateKey } from '../common/DateUtils';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   borderHairline,
   overduePrimary,
@@ -453,14 +455,18 @@ export struct TimetableView {
       Column()
         .width(2)
         .height('100%')
-        .backgroundColor(coursePaletteFor(block.item.name, this.dark()).accent)
+        .backgroundColor(block.isCurrent
+          ? coursePaletteFor(block.item.name, this.dark()).accent
+          : borderHairline(this.dark()))
 
       Column({ space: 1.5 }) {
         Text(block.item.name)
           .fontSize(block.slots > 1 ? 10 : 10.5)
           .lineHeight(12.5)
           .fontWeight(FontWeight.Medium)
-          .fontColor(coursePaletteFor(block.item.name, this.dark()).text)
+          .fontColor(block.isCurrent
+            ? coursePaletteFor(block.item.name, this.dark()).text
+            : textSecondary(this.dark()))
           .maxLines(this.blockNameLines(block))
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
@@ -470,7 +476,7 @@ export struct TimetableView {
             .fontSize(8.5)
             .lineHeight(10.5)
             .fontWeight(FontWeight.Medium)
-            .fontColor(coursePaletteFor(block.item.name, this.dark()).accent)
+            .fontColor(textTertiary(this.dark()))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -480,8 +486,9 @@ export struct TimetableView {
           Text(block.item.location)
             .fontSize(8.8)
             .lineHeight(10.8)
-            .fontColor(coursePaletteFor(block.item.name, this.dark()).text)
-            .opacity(0.84)
+            .fontColor(block.isCurrent
+              ? coursePaletteFor(block.item.name, this.dark()).text
+              : textSecondary(this.dark()))
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -491,8 +498,9 @@ export struct TimetableView {
           Text(block.item.teacher)
             .fontSize(8.5)
             .lineHeight(10.5)
-            .fontColor(coursePaletteFor(block.item.name, this.dark()).text)
-            .opacity(0.75)
+            .fontColor(block.isCurrent
+              ? coursePaletteFor(block.item.name, this.dark()).text
+              : textTertiary(this.dark()))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -509,11 +517,14 @@ export struct TimetableView {
     })
     .width(Math.max(0, this.colPx() / block.slots - 2))
     .height(Math.max(0, this.rowPx() * (block.rowEnd - block.rowStart + 1) - 2))
-    .backgroundColor(this.courseBlockFill(block.item.name))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(this.immersive() ? (this.dark() ? '#38FFFFFF' : '#B8FFFFFF') : '#00000000')
+    .backgroundColor(block.isCurrent
+      ? this.courseBlockFill(block.item.name)
+      : subSurfaceBg(this.dark(), this.immersive()))
+    .borderWidth(this.immersive() ? 0.75 : (block.isCurrent ? 0 : 0.75))
+    .borderColor(this.immersive()
+      ? (this.dark() ? '#38FFFFFF' : '#B8FFFFFF')
+      : (block.isCurrent ? '#00000000' : borderHairline(this.dark())))
     .borderRadius(12)
-    .opacity(block.isCurrent ? 1 : 0.45)
     .clip(true)
     .onClick(() => {
       if (this.suppressGridClick) {
@@ -592,7 +603,7 @@ export struct TimetableView {
               if (this.actualCurrentWeek() === week) {
                 Text('本周')
                   .fontSize(8.5)
-                  .fontColor(this.store.currentWeek === week ? '#E6FFFFFF' : accentPrimary(this.dark()))
+                  .fontColor(this.store.currentWeek === week ? Color.White : accentPrimary(this.dark()))
               }
             }
             .width('18.5%')
@@ -604,7 +615,7 @@ export struct TimetableView {
             .justifyContent(FlexAlign.Center)
             .alignItems(HorizontalAlign.Center)
             .backgroundColor(this.store.currentWeek === week
-              ? accentPrimary(this.dark())
+              ? accentFill(this.dark())
               : (this.actualCurrentWeek() === week
                 ? softAccentGlassBg(this.dark(), this.immersive())
                 : subSurfaceBg(this.dark(), this.immersive())))
@@ -625,8 +636,7 @@ export struct TimetableView {
       .borderRadius(20)
       .shadow({ radius: 18, color: this.dark() ? '#55000000' : '#1F000000', offsetY: 6 })
       .transition(TransitionEffect.OPACITY
-        .combine(TransitionEffect.translate({ y: -8 }))
-        .animation({ duration: 160, curve: Curve.EaseOut }))
+        .animation({ curve: curves.springMotion(0.32, 0.88) }))
     }
     .width('100%')
     .height('100%')
@@ -719,8 +729,7 @@ export struct TimetableView {
       .borderRadius(20)
       .shadow({ radius: 16, color: this.dark() ? '#55000000' : '#1F000000', offsetY: 6 })
       .transition(TransitionEffect.OPACITY
-        .combine(TransitionEffect.translate({ y: -8 }))
-        .animation({ duration: 150, curve: Curve.EaseOut }))
+        .animation({ curve: curves.springMotion(0.32, 0.88) }))
     }
     .width('100%')
     .height('100%')
@@ -757,7 +766,6 @@ export struct TimetableView {
             Text(`${WEEKDAY_LABELS[Math.max(0, Math.min(6, item.weekday - 1))]} · 第 ${item.startPeriod}–${item.endPeriod} 节`)
               .fontSize(12)
               .fontColor(this.paletteForDetail(item).text)
-              .opacity(0.85)
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Start)
@@ -857,7 +865,7 @@ export struct TimetableView {
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .onClick(() => {
             const target = this.detailCourse;
             this.courseSheetOpen = false;
@@ -937,7 +945,7 @@ export struct TimetableView {
                     .fontWeight(FontWeight.Medium)
                     .fontColor(accentPrimary(this.dark()))
                   Text('▾')
-                    .fontSize(10)
+                    .fontSize(12)
                     .fontColor(accentPrimary(this.dark()))
                 }
               }
@@ -1057,9 +1065,9 @@ export struct TimetableView {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 5 }) {
               Column()
-                .width(6)
-                .height(6)
-                .borderRadius(3)
+                .width(8)
+                .height(8)
+                .borderRadius(4)
                 .backgroundColor(this.showNonCurrentWeek ? accentPrimary(this.dark()) : textTertiary(this.dark()))
               Text('显示非本周')
                 .fontSize(11)
@@ -1224,13 +1232,13 @@ export struct TimetableView {
                   `${block.rowStart}-${block.rowEnd}-${block.slot}-${block.slots}-${block.isCurrent ? 1 : 0}-` +
                   `${this.store.currentWeek}-${Math.round(this.gridWidth)}-${Math.round(this.totalGridHeight())}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
 
-                // 当前时间指示线（今日列 + 2vp 实线 + 左端 7×7vp 圆点）
+                // 当前时间指示线（今日列 + 2vp 实线 + 左端 8×8vp 圆点）
                 if (this.currentTimeIndicatorY() >= 0 && this.todayWeekday() >= 1 && this.colPx() > 0) {
                   Row({ space: 0 }) {
                     Column()
-                      .width(7)
-                      .height(7)
-                      .borderRadius(3.5)
+                      .width(8)
+                      .height(8)
+                      .borderRadius(4)
                       .backgroundColor(overduePrimary(this.dark()))
                     Column()
                       .layoutWeight(1)
@@ -1238,11 +1246,11 @@ export struct TimetableView {
                       .backgroundColor(overduePrimary(this.dark()))
                   }
                   .position({
-                    x: this.cellX(this.todayWeekday()) - 3.5,
-                    y: this.currentTimeIndicatorY() - 3.5
+                    x: this.cellX(this.todayWeekday()) - 4,
+                    y: this.currentTimeIndicatorY() - 4
                   })
-                  .width(this.colPx() + 3.5)
-                  .height(7)
+                  .width(this.colPx() + 4)
+                  .height(8)
                   .alignItems(VerticalAlign.Center)
                   .hitTestBehavior(HitTestMode.None)
                 }

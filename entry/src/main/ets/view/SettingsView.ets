@@ -1,9 +1,10 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
-import { uiMaterial } from '@kit.ArkUI';
+import { curves, uiMaterial } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   accentSoftBg,
   borderHairline,
@@ -22,9 +23,11 @@ import {
   glassBlurOptions,
   glassHighlightColor,
   immersiveHardwareHint,
+  sheetBg,
   softAccentGlassBg,
   subSurfaceBg
 } from './Glass';
+import { LegalDocKind, LegalDocumentView } from './LegalDocumentView';
 import { academicYearOptions, parseTermDate, termDateText } from '../service/AcademicPicker';
 
 @Component
@@ -45,6 +48,21 @@ export struct SettingsView {
   @State private backupBusy: boolean = false;
   @State private confirmLogoutSource: string = '';
   @State private cloudPushConfirmVisible: boolean = false;
+  @State private legalDocVisible: boolean = false;
+  @State private legalDocKind: LegalDocKind = 'agreement';
+
+  private openLegalDoc(kind: LegalDocKind): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.legalDocKind = kind;
+      this.legalDocVisible = true;
+    });
+  }
+
+  private closeLegalDoc(): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.legalDocVisible = false;
+    });
+  }
 
   aboutToAppear(): void {
     this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
@@ -56,6 +74,7 @@ export struct SettingsView {
     if (this.activeSection.length === 0) {
       this.confirmLogoutSource = '';
       this.cloudPushConfirmVisible = false;
+      this.legalDocVisible = false;
     }
   }
 
@@ -102,7 +121,7 @@ export struct SettingsView {
   private appVersionLabel(): string {
     return this.store.currentVersion
       ? `HarmonyOS 原生版 · v${this.store.currentVersion}`
-      : 'HarmonyOS 原生版 · v1.6.2';
+      : 'HarmonyOS 原生版 · v1.7';
   }
 
   private themeLabel(): string {
@@ -156,7 +175,7 @@ export struct SettingsView {
       case 'reminders':
         return '提醒与云推送';
       case 'watch':
-        return 'GT6 手表协同';
+        return '穿戴设备';
       case 'about':
         return '备份与关于';
       default:
@@ -165,21 +184,29 @@ export struct SettingsView {
   }
 
   private openSection(section: string): void {
-    this.activeSection = section;
-    this.confirmLogoutSource = '';
-    this.cloudPushConfirmVisible = false;
-    this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
-    this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.activeSection = section;
+      this.confirmLogoutSource = '';
+      this.cloudPushConfirmVisible = false;
+      this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
+      this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
+    });
     if (section === 'reminders') {
       this.store.refreshNotificationStatus();
     }
   }
 
   private handleBackAction(): void {
+    if (this.legalDocVisible) {
+      this.closeLegalDoc();
+      return;
+    }
     if (this.activeSection.length > 0) {
-      this.activeSection = '';
-      this.confirmLogoutSource = '';
-      this.cloudPushConfirmVisible = false;
+      this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+        this.activeSection = '';
+        this.confirmLogoutSource = '';
+        this.cloudPushConfirmVisible = false;
+      });
       return;
     }
     this.onBack();
@@ -440,7 +467,7 @@ export struct SettingsView {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(subtitle)
           .fontSize(12)
-          .fontColor(this.hintTextColor())
+          .fontColor(this.subTextColor())
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
       }
@@ -449,7 +476,7 @@ export struct SettingsView {
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(15)
-        .fontColor([this.hintTextColor()])
+        .fontColor([this.subTextColor()])
     }
     .width('100%')
     .constraintSize({ minHeight: 60 })
@@ -631,7 +658,7 @@ export struct SettingsView {
           }
           .layoutWeight(1)
           .height(40)
-          .backgroundColor(this.store.hasSession(source) ? this.softButtonBg() : accentPrimary(this.dark()))
+          .backgroundColor(this.store.hasSession(source) ? this.softButtonBg() : accentFill(this.dark()))
           .onClick(() => {
             this.confirmLogoutSource = '';
             this.onLogin(source);
@@ -683,7 +710,7 @@ export struct SettingsView {
           Divider().strokeWidth(0.5).color(borderHairline(this.dark())).margin({ left: 60, right: 16 })
           this.hubRow('reminders', '提醒、实况窗与云推送', this.remindersSummary(), $r('sys.symbol.horn_fill'))
           Divider().strokeWidth(0.5).color(borderHairline(this.dark())).margin({ left: 60, right: 16 })
-          this.hubRow('watch', 'GT6 手表协同', this.store.watchStatus, $r('sys.symbol.bolt'))
+          this.hubRow('watch', '穿戴设备', this.store.watchStatus, $r('sys.symbol.bolt'))
         }
         .width('100%')
         .borderWidth(this.immersive() ? 0.75 : 0)
@@ -748,7 +775,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 6 }) {
-        this.cardHeading('学习与校园平台', '默认通过官方页面登录并保存加密会话，也可在登录页使用账密或 Cookie 登录。')
+        this.cardHeading('学习与校园平台', '所有平台登录均为可选项，无需登录即可使用本地待办、本地课表与提醒功能。默认通过官方页面登录并保存加密会话，也可在登录页使用账密或 Cookie 登录。')
       }
       .width('100%')
       .padding({ left: 4, right: 4, top: 4 })
@@ -822,7 +849,7 @@ export struct SettingsView {
             .layoutWeight(1)
             .height(36)
             .backgroundColor(this.store.settings.themeModeIndex === index
-              ? (this.dark() ? '#343B49' : TodoColors.surface)
+              ? (this.dark() ? '#1E2430' : TodoColors.surface)
               : Color.Transparent)
             .shadow(this.store.settings.themeModeIndex === index
               ? { radius: 6, color: this.dark() ? '#28000000' : '#12000000', offsetY: 2 }
@@ -869,7 +896,7 @@ export struct SettingsView {
           .width('100%')
         Slider({ value: this.wallpaperTransparencyDraft, min: 0, max: 100, step: 5 })
           .selectedColor(accentPrimary(this.dark()))
-          .trackColor(this.dark() ? '#33FFFFFF' : '#1A000000')
+          .trackColor(this.dark() ? '#40FFFFFF' : '#2E000000')
           .onChange((value: number, mode: SliderChangeMode) => {
             this.wallpaperTransparencyDraft = value;
             if (mode === SliderChangeMode.End) {
@@ -1285,7 +1312,7 @@ export struct SettingsView {
           }
           .width('100%')
           .height(42)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .onClick(() => this.requestNotifications())
         }
 
@@ -1436,7 +1463,11 @@ export struct SettingsView {
               .layoutWeight(1)
               .height(40)
               .backgroundColor(this.inputBackground())
-              .onClick(() => { this.cloudPushConfirmVisible = false; })
+              .onClick(() => {
+                this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+                  this.cloudPushConfirmVisible = false;
+                });
+              })
 
               Button({ type: ButtonType.Capsule }) {
                 Text('确认上传并启用')
@@ -1446,7 +1477,7 @@ export struct SettingsView {
               }
               .layoutWeight(1)
               .height(40)
-              .backgroundColor(accentPrimary(this.dark()))
+              .backgroundColor(accentFill(this.dark()))
               .enabled(!this.store.cloudPushBusy)
               .onClick(() => this.enableCloudPush())
             }
@@ -1458,6 +1489,7 @@ export struct SettingsView {
           .borderColor(this.dark() ? TodoColors.warningBorderDark : TodoColors.warningBorder)
           .borderRadius(16)
           .backgroundColor(this.dark() ? TodoColors.warningBackgroundDark : TodoColors.warningBackground)
+          .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
         } else {
           Button({ type: ButtonType.Capsule }) {
             Text('授权上传并启用云推送')
@@ -1467,9 +1499,13 @@ export struct SettingsView {
           }
           .width('100%')
           .height(42)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .enabled(!this.store.cloudPushBusy)
-          .onClick(() => { this.cloudPushConfirmVisible = true; })
+          .onClick(() => {
+            this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+              this.cloudPushConfirmVisible = true;
+            });
+          })
         }
 
         Text(this.store.cloudPushStatus)
@@ -1527,7 +1563,7 @@ export struct SettingsView {
           .fontSize(12)
           .fontColor(this.hintTextColor())
           .width('100%')
-        TextInput({ text: this.store.settings.watchBundleName, placeholder: 'com.CompanyName.UniversityTodos' })
+        TextInput({ text: this.store.settings.watchBundleName, placeholder: 'com.example.universityreminder.merged' })
           .fontColor(this.textColor())
           .placeholderColor(this.hintTextColor())
           .backgroundColor(this.inputBackground())
@@ -1558,7 +1594,7 @@ export struct SettingsView {
         }
         .width('100%')
         .height(42)
-        .backgroundColor(accentPrimary(this.dark()))
+        .backgroundColor(accentFill(this.dark()))
         .enabled(!this.store.watchBusy)
         .onClick(() => this.synchronizeWatch())
 
@@ -1606,7 +1642,7 @@ export struct SettingsView {
           }
           .layoutWeight(1)
           .height(42)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .enabled(!this.backupBusy)
           .onClick(() => {
             this.backupBusy = true;
@@ -1678,7 +1714,7 @@ export struct SettingsView {
             Text('启动时自动检查更新')
               .fontSize(13)
               .fontColor(this.textColor())
-            Text('优先应用市场，GitCode 作为备用；安装由系统确认。')
+            Text('优先应用市场，GitCode / GitHub 作为备用；安装由系统确认。')
               .fontSize(11)
               .fontColor(this.hintTextColor())
               .lineHeight(17)
@@ -1702,6 +1738,13 @@ export struct SettingsView {
         }
         .width('100%')
 
+        Row({ space: 8 }) {
+          this.softActionButton('GitHub 仓库', true, () => {
+            this.store.openGitHubRepoPage().catch((error: Error) => this.message = error.message);
+          })
+        }
+        .width('100%')
+
         if (this.store.updateMessage.length > 0) {
           Text(this.store.updateMessage)
             .fontSize(12)
@@ -1720,26 +1763,74 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 8 }) {
-        this.cardHeading('大学事项综合待办')
+        this.cardHeading('UniversityToDo')
         Text(this.appVersionLabel())
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(accentPrimary(this.dark()))
           .width('100%')
-        Text('聚合雨课堂、学习通、批改网的作业与公告，同时提供自建待办、课表、搜索、星标和截止提醒。')
+        Text('应用名称：UniversityToDo')
           .fontSize(13)
           .fontColor(this.textColor())
+          .width('100%')
+        Text('开发者：Linpigeon、Max')
+          .fontSize(13)
+          .fontColor(this.textColor())
+          .width('100%')
+        Text('公司 / 运营主体：老牧师')
+          .fontSize(13)
+          .fontColor(this.textColor())
+          .width('100%')
+        Text('聚合雨课堂、学习通、批改网的作业与公告，同时提供自建待办、课表、搜索、星标和截止提醒。')
+          .fontSize(13)
+          .fontColor(this.subTextColor())
           .lineHeight(22)
           .width('100%')
         Text(`上次同步：${this.store.lastSyncedAt > 0 ? new Date(this.store.lastSyncedAt).toLocaleString() : '尚未同步'}`)
           .fontSize(12)
-          .fontColor(this.hintTextColor())
+          .fontColor(this.subTextColor())
           .width('100%')
         Text('第三方平台接口为网页端非公开契约，站点变更可能影响同步。平台作业勾选只改变本地视图，不会篡改远端作答状态。')
           .fontSize(11)
-          .fontColor(this.hintTextColor())
+          .fontColor(this.subTextColor())
           .lineHeight(19)
           .width('100%')
+
+        Row({ space: 10 }) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.doc_text'))
+                .fontSize(14)
+                .fontColor([this.softButtonFg()])
+              Text('《用户协议》')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.softButtonFg())
+            }
+          }
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.softButtonBg())
+          .onClick(() => this.openLegalDoc('agreement'))
+
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.shield_checkered'))
+                .fontSize(14)
+                .fontColor([this.softButtonFg()])
+              Text('《隐私政策》')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.softButtonFg())
+            }
+          }
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(this.softButtonBg())
+          .onClick(() => this.openLegalDoc('privacy'))
+        }
+        .width('100%')
+        .padding({ top: 4 })
       }
       .width('100%')
       .padding(16)
@@ -1755,7 +1846,8 @@ export struct SettingsView {
   }
 
   build() {
-    Column() {
+    Stack() {
+      Column() {
       Row({ space: 10 }) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.chevron_left'))
@@ -1788,7 +1880,7 @@ export struct SettingsView {
           }
           .height(36)
           .padding({ left: 16, right: 16 })
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .onClick(() => this.saveSettings('设置已保存'))
         }
       }
@@ -1802,24 +1894,53 @@ export struct SettingsView {
             ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
           .width('100%')
           .padding({ left: 18, right: 18, bottom: 8 })
+          .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
 
       Scroll() {
         Column({ space: 12 }) {
           if (this.activeSection === '') {
-            this.hubContent()
+            Column() {
+              this.hubContent()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.activeSection === 'accounts') {
-            this.accountsSubpage()
+            Column() {
+              this.accountsSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.activeSection === 'appearance') {
-            this.appearanceSubpage()
+            Column() {
+              this.appearanceSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.activeSection === 'academic') {
-            this.academicSubpage()
+            Column() {
+              this.academicSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.activeSection === 'reminders') {
-            this.remindersSubpage()
+            Column() {
+              this.remindersSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else if (this.activeSection === 'watch') {
-            this.watchSubpage()
+            Column() {
+              this.watchSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           } else {
-            this.aboutSubpage()
+            Column() {
+              this.aboutSubpage()
+            }
+            .width('100%')
+            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           }
         }
         .width('100%')
@@ -1838,7 +1959,7 @@ export struct SettingsView {
     .gesture(
       PanGesture({ fingers: 1, direction: PanDirection.Horizontal, distance: 24 })
         .onActionEnd((event: GestureEvent) => {
-          if (this.activeSection.length === 0) {
+          if (this.activeSection.length === 0 || this.legalDocVisible) {
             return;
           }
           const dx = event.offsetX;
@@ -1848,5 +1969,24 @@ export struct SettingsView {
           }
         })
     )
+
+      if (this.legalDocVisible) {
+        Column() {
+          LegalDocumentView({
+            dark: this.dark(),
+            immersive: this.immersive(),
+            initialDoc: this.legalDocKind,
+            onClose: () => this.closeLegalDoc()
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .padding({ bottom: 82 })
+        .backgroundColor(sheetBg(this.dark(), this.immersive()))
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
+      }
+    }
+    .width('100%')
+    .height('100%')
   }
 }

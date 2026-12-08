@@ -205,7 +205,7 @@ export class WatchSyncService {
       stage = '检查手表端安装状态';
       const installed = await client.isRemoteAppInstalled(device.randomId, remoteBundle);
       if (!installed) {
-        throw new Error('GT6 尚未安装大学事项手表端，请先通过 DevEco 安装 watch 模块');
+        throw new Error('GT6 尚未安装 UniversityToDo 手表端，请先通过 DevEco 安装 watch 模块');
       }
       stage = '拉起手表端应用';
       await client.startRemoteApp(device.randomId, remoteBundle);

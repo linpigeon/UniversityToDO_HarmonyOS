@@ -4,6 +4,7 @@ import { parseLocalDateTime, quickDueTime, toInputDateTime } from '../common/Dat
 import {
   TodoColors,
   TodoRadius,
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
@@ -336,7 +337,7 @@ export struct TodoEditor {
           .fontWeight(FontWeight.Medium)
           .enabled(!this.saving)
           .fontColor(Color.White)
-          .backgroundColor(accentPrimary(this.store.isDark()))
+          .backgroundColor(accentFill(this.store.isDark()))
           .onClick(() => { this.save(); })
       }
       .width('100%')

@@ -27,7 +27,7 @@ export class AppSettings {
   notifyElectricityLowBalance: boolean = true;
   showWaterHistory: boolean = false;
   notifyWaterBill: boolean = true;
-  watchBundleName: string = 'com.CompanyName.UniversityTodos';
+  watchBundleName: string = 'com.example.universityreminder.merged';
   watchFingerprint: string = '';
   cloudPushEnabled: boolean = false;
   cloudPushUrl: string = '';
@@ -63,7 +63,7 @@ export class AppSettings {
     settings.notifyElectricityLowBalance = value.notifyElectricityLowBalance ?? true;
     settings.showWaterHistory = value.showWaterHistory ?? false;
     settings.notifyWaterBill = value.notifyWaterBill ?? true;
-    settings.watchBundleName = value.watchBundleName ?? 'com.CompanyName.UniversityTodos';
+    settings.watchBundleName = value.watchBundleName ?? 'com.example.universityreminder.merged';
     settings.watchFingerprint = value.watchFingerprint ?? '';
     settings.cloudPushEnabled = value.cloudPushEnabled ?? false;
     settings.cloudPushUrl = value.cloudPushUrl ?? '';

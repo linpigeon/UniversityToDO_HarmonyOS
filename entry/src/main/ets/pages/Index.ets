@@ -1,5 +1,5 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
-import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
+import { SymbolGlyphModifier, curves, uiMaterial } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { TodoItem, TodoKind } from '../model/TodoItem';
 import { ClassSession, ScheduleItem } from '../model/Schedule';
@@ -51,7 +51,8 @@ struct Index {
   @State private currentTabIndex: number = 0;
   @State private settingsSection: string = '';
   @State private drawerOpen: boolean = false;
-  @State private pageShift: number = 16;
+  @State private tabOpacities: number[] = [1, 1, 1, 1];
+  @State private tabZIndexes: number[] = [1, 0, 0, 0];
   @State private isWide: boolean = false;
   @State private editorVisible: boolean = false;
   @State private editorItem: TodoItem | null = null;
@@ -76,6 +77,8 @@ struct Index {
   private areaHeight: number = -1;
   private lastStoreTabIndex: number = 0;
   private tabsController: TabsController = new TabsController();
+  private tabsMounted: boolean = false;
+  private tabTransitionId: number = 0;
   private disposed: boolean = false;
 
   aboutToAppear(): void {
@@ -221,7 +224,12 @@ struct Index {
     if (target !== this.lastStoreTabIndex) {
       this.lastStoreTabIndex = target;
       if (this.currentTabIndex !== target) {
-        this.currentTabIndex = target;
+        if (this.tabsMounted) {
+          this.tabsController.changeIndex(target);
+        } else {
+          this.currentTabIndex = target;
+          this.tabOpacities = [1, 1, 1, 1];
+        }
       }
     }
   }
@@ -251,15 +259,12 @@ struct Index {
     return true;
   }
 
-  private selectBottomTabByIndex(index: number): void {
+  private applyBottomTabNavigation(index: number): void {
     this.drawerOpen = false;
     if (index !== 3) {
       this.settingsSection = '';
     }
     this.lastStoreTabIndex = index;
-    if (this.currentTabIndex !== index) {
-      this.currentTabIndex = index;
-    }
     if (index === 0) {
       if (this.store.settingsOpen) {
         if (this.isTodoNav(this.store.selectedNav)) {
@@ -291,6 +296,51 @@ struct Index {
         this.store.openSettings();
       }
     }
+  }
+
+  private handleTabCustomTransition(from: number, to: number): TabContentAnimatedTransition | undefined {
+    if (from === to || from < 0 || to < 0 || from > 3 || to > 3) {
+      return undefined;
+    }
+    return {
+      timeout: 600,
+      transition: (proxy: TabContentTransitionProxy) => {
+        const txId = ++this.tabTransitionId;
+        const startOpacities = this.tabOpacities.slice();
+        startOpacities[proxy.from] = 1;
+        startOpacities[proxy.to] = 0;
+        this.tabOpacities = startOpacities;
+
+        const nextZ = [0, 0, 0, 0];
+        nextZ[proxy.from] = 1;
+        nextZ[proxy.to] = 2;
+        this.tabZIndexes = nextZ;
+
+        this.getUIContext().animateTo({
+          curve: curves.springMotion(0.35, 0.88),
+          onFinish: () => {
+            proxy.finishTransition();
+            if (txId === this.tabTransitionId) {
+              const settledZ = [0, 0, 0, 0];
+              settledZ[proxy.to] = 1;
+              this.tabZIndexes = settledZ;
+            }
+          }
+        }, () => {
+          const endOpacities = this.tabOpacities.slice();
+          endOpacities[proxy.from] = 0;
+          endOpacities[proxy.to] = 1;
+          this.tabOpacities = endOpacities;
+        });
+      }
+    };
+  }
+
+  pageTransition() {
+    PageTransitionEnter({ curve: curves.springMotion(0.36, 0.88) })
+      .opacity(0)
+    PageTransitionExit({ curve: curves.springMotion(0.36, 0.88) })
+      .opacity(0)
   }
 
   private openJwImport(): void {
@@ -445,7 +495,7 @@ struct Index {
   detailPlaceholder() {
     Column() {
       Column({ space: 12 }) {
-        Text('大学事项')
+        Text('UniversityToDo')
           .fontSize(22)
           .fontWeight(FontWeight.Medium)
           .fontColor(textPrimary(this.store.isDark()))
@@ -507,37 +557,8 @@ struct Index {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(Color.Transparent)
-  }
-
-  @Builder
-  timetableContent(wide: boolean) {
-    Row() {
-      if (wide) {
-        SidebarView({ store: this.store })
-          .width(246)
-      }
-      TimetableView({
-        store: this.store,
-        showBack: !wide,
-        bottomPadding: 0,
-        onBack: () => this.store.selectNavigation('myday'),
-        onEdit: (item: ScheduleItem | null, weekday: number, period: number) => {
-          this.scheduleEditorItem = item;
-          this.scheduleWeekday = weekday;
-          this.schedulePeriod = period;
-          this.scheduleEditorVisible = true;
-        },
-        onImport: () => this.openJwImport(),
-        onImportText: () => this.scheduleTextImportVisible = true,
-        onPeriods: () => this.periodsEditorVisible = true
-      })
-        .layoutWeight(1)
-        .transition(TransitionEffect.OPACITY
-          .combine(TransitionEffect.translate({ x: this.pageShift }))
-          .animation({ duration: 200, curve: Curve.Friction }))
-    }
-    .width('100%')
-    .height('100%')
+    .transition(TransitionEffect.OPACITY
+      .animation({ curve: curves.springMotion(0.36, 0.88) }))
   }
 
   @Builder
@@ -589,6 +610,8 @@ struct Index {
         })
       }
       .tabBar(this.makeTabBarStyle($r('sys.symbol.list_bullet'), '事项'))
+      .opacity(this.tabOpacities[0])
+      .zIndex(this.tabZIndexes[0])
 
       TabContent() {
         TimetableView({
@@ -613,6 +636,8 @@ struct Index {
           .height('100%')
       }
       .tabBar(this.makeTabBarStyle($r('sys.symbol.square_grid_2x2'), '课表'))
+      .opacity(this.tabOpacities[1])
+      .zIndex(this.tabZIndexes[1])
 
       TabContent() {
         UtilityView({
@@ -626,6 +651,8 @@ struct Index {
         })
       }
       .tabBar(this.makeTabBarStyle($r('sys.symbol.bolt'), '水电费'))
+      .opacity(this.tabOpacities[2])
+      .zIndex(this.tabZIndexes[2])
 
       TabContent() {
         SettingsView({
@@ -640,6 +667,8 @@ struct Index {
         })
       }
       .tabBar(this.makeTabBarStyle($r('sys.symbol.gearshape'), '设置'))
+      .opacity(this.tabOpacities[3])
+      .zIndex(this.tabZIndexes[3])
     }
     .width('100%')
     .height('100%')
@@ -652,9 +681,19 @@ struct Index {
       : navBg(this.store.isDark(), false))
     .barBackgroundBlurStyle(BlurStyle.NONE)
     .barFloatingStyle(this.floatingBarStyle())
-    .animationDuration(0)
-    .onTabBarClick((index: number) => this.selectBottomTabByIndex(index))
-    .onChange((index: number) => this.selectBottomTabByIndex(index))
+    .customContentTransition((from: number, to: number) => this.handleTabCustomTransition(from, to))
+    .onAppear(() => {
+      this.tabsMounted = true;
+      this.tabOpacities = [1, 1, 1, 1];
+    })
+    .onDisAppear(() => {
+      this.tabsMounted = false;
+    })
+    .onTabBarClick((index: number) => this.applyBottomTabNavigation(index))
+    .onChange((index: number) => {
+      this.currentTabIndex = index;
+      this.applyBottomTabNavigation(index);
+    })
   }
 
   build() {
@@ -704,7 +743,7 @@ struct Index {
       Stack() {
         if (!this.store.initialized) {
           Column({ space: 14 }) {
-            Text('大学事项综合待办')
+            Text('UniversityToDo')
               .fontSize(24)
               .fontWeight(FontWeight.Medium)
               .fontColor(textPrimary(this.store.isDark()))
@@ -716,11 +755,13 @@ struct Index {
           .height('100%')
           .justifyContent(FlexAlign.Center)
           .backgroundColor(Color.Transparent)
+          .transition(TransitionEffect.OPACITY
+            .animation({ curve: curves.springMotion(0.36, 0.88) }))
         } else if (this.isWide) {
-          if (this.store.settingsOpen) {
-            Row() {
-              SidebarView({ store: this.store })
-                .width(246)
+          Row() {
+            SidebarView({ store: this.store })
+              .width(246)
+            if (this.store.settingsOpen) {
               SettingsView({
                 store: this.store,
                 activeSection: $settingsSection,
@@ -730,15 +771,8 @@ struct Index {
               })
                 .layoutWeight(1)
                 .transition(TransitionEffect.OPACITY
-                  .combine(TransitionEffect.translate({ x: this.pageShift }))
-                  .animation({ duration: 200, curve: Curve.Friction }))
-            }
-            .width('100%')
-            .height('100%')
-          } else if (this.store.selectedNav === 'exams') {
-            Row() {
-              SidebarView({ store: this.store })
-                .width(246)
+                  .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            } else if (this.store.selectedNav === 'exams') {
               AcademicView({
                 store: this.store,
                 bottomPadding: 0,
@@ -746,13 +780,9 @@ struct Index {
                 onBack: () => this.store.selectNavigation('myday')
               })
                 .layoutWeight(1)
-            }
-            .width('100%')
-            .height('100%')
-          } else if (this.store.selectedNav === 'utility') {
-            Row() {
-              SidebarView({ store: this.store })
-                .width(246)
+                .transition(TransitionEffect.OPACITY
+                  .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            } else if (this.store.selectedNav === 'utility') {
               UtilityView({
                 store: this.store,
                 bottomPadding: 0,
@@ -760,43 +790,66 @@ struct Index {
                 onBack: () => this.store.selectNavigation('myday')
               })
                 .layoutWeight(1)
-            }
-            .width('100%')
-            .height('100%')
-          } else if (this.store.selectedNav === 'timetable') {
-            this.timetableContent(true)
-          } else {
-            Row() {
-              SidebarView({ store: this.store })
-                .width(246)
-              TodoListView({
+                .transition(TransitionEffect.OPACITY
+                  .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            } else if (this.store.selectedNav === 'timetable') {
+              TimetableView({
                 store: this.store,
-                onEdit: (item: TodoItem | null) => {
-                  this.editorItem = item;
-                  this.editorVisible = true;
-                }
+                showBack: false,
+                bottomPadding: 0,
+                onBack: () => this.store.selectNavigation('myday'),
+                onEdit: (item: ScheduleItem | null, weekday: number, period: number) => {
+                  this.scheduleEditorItem = item;
+                  this.scheduleWeekday = weekday;
+                  this.schedulePeriod = period;
+                  this.scheduleEditorVisible = true;
+                },
+                onImport: () => this.openJwImport(),
+                onImportText: () => this.scheduleTextImportVisible = true,
+                onPeriods: () => this.periodsEditorVisible = true
               })
-                .width(400)
-              if (this.store.selectedItem) {
-                TodoDetailView({
+                .layoutWeight(1)
+                .transition(TransitionEffect.OPACITY
+                  .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            } else {
+              Row() {
+                TodoListView({
                   store: this.store,
-                  item: this.store.selectedItem,
-                  onEdit: (item: TodoItem) => {
+                  onEdit: (item: TodoItem | null) => {
                     this.editorItem = item;
                     this.editorVisible = true;
                   }
                 })
-                  .layoutWeight(1)
-              } else if (this.store.selectedCourse) {
-                CourseDetailView({ store: this.store, course: this.store.selectedCourse })
-                  .layoutWeight(1)
-              } else {
-                this.detailPlaceholder()
+                  .width(400)
+                if (this.store.selectedItem) {
+                  TodoDetailView({
+                    store: this.store,
+                    item: this.store.selectedItem,
+                    onEdit: (item: TodoItem) => {
+                      this.editorItem = item;
+                      this.editorVisible = true;
+                    }
+                  })
+                    .layoutWeight(1)
+                    .transition(TransitionEffect.OPACITY
+                      .animation({ curve: curves.springMotion(0.36, 0.88) }))
+                } else if (this.store.selectedCourse) {
+                  CourseDetailView({ store: this.store, course: this.store.selectedCourse })
+                    .layoutWeight(1)
+                    .transition(TransitionEffect.OPACITY
+                      .animation({ curve: curves.springMotion(0.36, 0.88) }))
+                } else {
+                  this.detailPlaceholder()
+                }
               }
+              .layoutWeight(1)
+              .height('100%')
+              .transition(TransitionEffect.OPACITY
+                .animation({ curve: curves.springMotion(0.36, 0.88) }))
             }
-            .width('100%')
-            .height('100%')
           }
+          .width('100%')
+          .height('100%')
         } else {
           this.mobileTabsContent()
 
@@ -819,8 +872,7 @@ struct Index {
               : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg))
             .backgroundBlurStyle(sheetBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
             .transition(TransitionEffect.OPACITY
-              .combine(TransitionEffect.translate({ x: 24 }))
-              .animation({ duration: 200, curve: Curve.Friction }))
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
           } else if (!this.store.settingsOpen && this.store.selectedItem) {
             TodoDetailView({
               store: this.store,
@@ -832,14 +884,12 @@ struct Index {
               }
             })
               .transition(TransitionEffect.OPACITY
-                .combine(TransitionEffect.translate({ x: 28 }))
-                .animation({ duration: 200, curve: Curve.Friction }))
+                .animation({ curve: curves.springMotion(0.36, 0.88) }))
               .padding({ bottom: 0 })
           } else if (!this.store.settingsOpen && this.store.selectedCourse) {
             CourseDetailView({ store: this.store, course: this.store.selectedCourse, showBack: true })
               .transition(TransitionEffect.OPACITY
-                .combine(TransitionEffect.translate({ x: 28 }))
-                .animation({ duration: 200, curve: Curve.Friction }))
+                .animation({ curve: curves.springMotion(0.36, 0.88) }))
               .padding({ bottom: 0 })
           }
         }
@@ -850,6 +900,8 @@ struct Index {
             onClose: () => this.closeOnboarding(),
             onLogin: (source: string) => this.loginSource = source
           })
+            .transition(TransitionEffect.OPACITY
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
         }
         if (this.loginSource.length > 0) {
           AccountLoginView({
@@ -858,7 +910,7 @@ struct Index {
             onClose: () => this.loginSource = ''
           })
             .transition(TransitionEffect.OPACITY
-              .animation({ duration: 180, curve: Curve.EaseOut }))
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
         }
         if (this.jwImportVisible) {
           JwImportView({
@@ -866,8 +918,7 @@ struct Index {
             onClose: () => this.jwImportVisible = false
           })
             .transition(TransitionEffect.OPACITY
-              .combine(TransitionEffect.translate({ x: 16 }))
-              .animation({ duration: 200, curve: Curve.Friction }))
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
         }
         if (this.scheduleTextImportVisible) {
           ScheduleTextImportView({
@@ -875,8 +926,7 @@ struct Index {
             onClose: () => this.scheduleTextImportVisible = false
           })
             .transition(TransitionEffect.OPACITY
-              .combine(TransitionEffect.translate({ x: 16 }))
-              .animation({ duration: 200, curve: Curve.Friction }))
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
         }
 
         Stack() {
@@ -937,7 +987,7 @@ struct Index {
           .backgroundColor('#66000000')
           .onClick(() => this.drawerOpen = false)
           .transition(TransitionEffect.OPACITY
-            .animation({ duration: 220, curve: Curve.Friction }))
+            .animation({ curve: curves.springMotion(0.36, 0.88) }))
         Row() {
           SidebarView({
             store: this.store,
@@ -950,14 +1000,13 @@ struct Index {
             }
           })
             .width(290)
-            .transition(TransitionEffect.translate({ x: -290 })
-              .combine(TransitionEffect.OPACITY)
-              .animation({ duration: 220, curve: Curve.Friction }))
           Blank()
             .onClick(() => this.drawerOpen = false)
         }
         .width('100%')
         .height('100%')
+        .transition(TransitionEffect.OPACITY
+          .animation({ curve: curves.springMotion(0.36, 0.88) }))
         .parallelGesture(
           PanGesture({ direction: PanDirection.Horizontal, distance: 20 })
             .onActionEnd((event: GestureEvent) => {
@@ -982,7 +1031,7 @@ struct Index {
               Text(this.store.toastUndoLabel)
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
-                .fontColor(TodoColors.accentDark)
+                .fontColor(TodoColors.onAccentSoftDark)
                 .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                 .borderRadius(999)
                 .backgroundColor('#22FFFFFF')
@@ -1010,8 +1059,7 @@ struct Index {
         .alignItems(HorizontalAlign.Center)
         .hitTestBehavior(HitTestMode.Transparent)
         .transition(TransitionEffect.OPACITY
-          .combine(TransitionEffect.translate({ y: 16 }))
-          .animation({ duration: 160, curve: Curve.EaseOut }))
+          .animation({ curve: curves.springMotion(0.32, 0.88) }))
       }
     }
     .width('100%')

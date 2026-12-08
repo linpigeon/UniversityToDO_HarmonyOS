@@ -1,6 +1,6 @@
 <div class="container">
     <div class="header">
-        <text class="app-name">大学事项</text>
+        <text class="app-name">UniversityToDo</text>
         <text class="date">{{ dateText }}</text>
     </div>
 

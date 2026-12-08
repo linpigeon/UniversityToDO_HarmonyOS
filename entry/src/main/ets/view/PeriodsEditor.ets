@@ -2,6 +2,7 @@ import { AppStore } from '../viewmodel/AppStore';
 import { defaultPeriods, PeriodSlot } from '../model/Schedule';
 import { Timetable } from '../service/Timetable';
 import {
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
@@ -290,7 +291,7 @@ export struct PeriodsEditor {
           .fontSize(14)
           .fontWeight(FontWeight.Medium)
           .fontColor(Color.White)
-          .backgroundColor(accentPrimary(this.dark()))
+          .backgroundColor(accentFill(this.dark()))
           .padding({ left: 24, right: 24 })
           .onClick(() => this.save())
       }

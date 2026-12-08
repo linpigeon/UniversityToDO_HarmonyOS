@@ -16,7 +16,11 @@ struct TodoWidgetCard {
   }
 
   private secondaryColor(): string {
-    return this.dark ? '#C8C6C4' : '#5C5C5C';
+    return this.dark ? '#D2D6DE' : '#45484F';
+  }
+
+  private accentColor(): string {
+    return this.dark ? '#75ACFF' : '#1B58C4';
   }
 
   private title(): string {
@@ -49,7 +53,7 @@ struct TodoWidgetCard {
   menuOption(target: string, label: string) {
     Button(label)
       .fontSize(13)
-      .fontColor(this.tab === target ? '#2564CF' : this.textColor())
+      .fontColor(this.tab === target ? this.accentColor() : this.textColor())
       .fontWeight(this.tab === target ? FontWeight.Medium : FontWeight.Normal)
       .backgroundColor(Color.Transparent)
       .width('100%')
@@ -105,7 +109,7 @@ struct TodoWidgetCard {
               .fontWeight(FontWeight.Medium)
               .fontColor(this.textColor())
             Text('▾')
-              .fontSize(11)
+              .fontSize(13)
               .fontColor(this.secondaryColor())
           }
           .height(24)
@@ -113,8 +117,8 @@ struct TodoWidgetCard {
           .onClick(() => this.menuOpen = !this.menuOpen)
           Blank()
           Button(this.compact() ? '↻' : '刷新')
-            .fontSize(11)
-            .fontColor('#2564CF')
+            .fontSize(this.compact() ? 14 : 12)
+            .fontColor(this.accentColor())
             .backgroundColor(Color.Transparent)
             .height(24)
             .padding({ left: 6, right: 6, top: 0, bottom: 0 })
@@ -136,8 +140,8 @@ struct TodoWidgetCard {
         Blank()
 
         Button(`查看${this.title()}`)
-          .fontSize(10)
-          .fontColor('#2564CF')
+          .fontSize(11)
+          .fontColor(this.accentColor())
           .backgroundColor(Color.Transparent)
           .width('100%')
           .height(22)

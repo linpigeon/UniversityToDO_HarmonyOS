@@ -1,9 +1,9 @@
 {
   "app": {
-    "bundleName": "com.CompanyName.UniversityTodos",
-    "vendor": "UniversityTodos",
-    "versionCode": 10602,
-    "versionName": "1.6.2",
+    "bundleName": "com.example.universityreminder.merged",
+    "vendor": "老牧师",
+    "versionCode": 1007000,
+    "versionName": "1.7",
     "icon": "$media:app_icon",
     "label": "$string:app_name"
   }

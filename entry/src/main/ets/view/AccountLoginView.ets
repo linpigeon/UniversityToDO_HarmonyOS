@@ -1,13 +1,15 @@
+import { curves } from '@kit.ArkUI';
 import { captureAccountIdentity } from '../service/AccountIdentity';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   overduePrimary,
   textPrimary,
-  textTertiary
+  textSecondary
 } from './Theme';
 import {
   cardBg,
@@ -111,6 +113,14 @@ export struct AccountLoginView {
     this.passwordInput = '';
   }
 
+  private switchMode(credential: boolean, cookie: boolean): void {
+    this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+      this.useCredential = credential;
+      this.useCookie = cookie;
+      this.message = '';
+    });
+  }
+
   build() {
     Column() {
       Row({ space: 8 }) {
@@ -143,9 +153,7 @@ export struct AccountLoginView {
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .padding({ left: 10, right: 10 })
           .onClick(() => {
-            this.useCredential = !this.useCredential;
-            this.useCookie = false;
-            this.message = '';
+            this.switchMode(!this.useCredential, false);
           })
         Button(this.useCookie ? '官方页面' : 'Cookie 登录', { type: ButtonType.Capsule })
           .height(32)
@@ -158,9 +166,7 @@ export struct AccountLoginView {
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .padding({ left: 10, right: 10 })
           .onClick(() => {
-            this.useCookie = !this.useCookie;
-            this.useCredential = false;
-            this.message = '';
+            this.switchMode(false, !this.useCookie);
           })
       }
       .width('100%')
@@ -172,15 +178,15 @@ export struct AccountLoginView {
         Scroll() {
           Column({ space: 14 }) {
             Column({ space: 14 }) {
-              Text(this.source === 'ykt' ? '账密仅保存到本机安全存储，登录请在官方页面完成。' : '可选择将账密保存到本机安全存储；需要验证码时请使用官方页面。')
+              Text(this.source === 'ykt' ? '账密仅保存到本机安全存储，登录请在官方页面完成。第三方登录为可选项，可随时返回使用本地待办与课表。' : '可选择将账密保存到本机安全存储；需要验证码时请使用官方页面。第三方登录为可选项，可随时返回使用本地待办与课表。')
                 .fontSize(12)
-                .fontColor(textTertiary(this.dark()))
+                .fontColor(textSecondary(this.dark()))
                 .lineHeight(20)
                 .width('100%')
               TextInput({ text: this.accountInput, placeholder: '账号' })
                 .height(44)
                 .fontColor(textPrimary(this.dark()))
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -190,7 +196,7 @@ export struct AccountLoginView {
               TextInput({ text: this.passwordInput, placeholder: '密码' })
                 .height(44)
                 .fontColor(textPrimary(this.dark()))
-                .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+                .placeholderColor(textSecondary(this.dark()))
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .borderWidth(this.immersive() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -204,7 +210,7 @@ export struct AccountLoginView {
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Color.White)
-                .backgroundColor(accentPrimary(this.dark()))
+                .backgroundColor(accentFill(this.dark()))
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.saveCredential())
               if (this.source !== 'ykt') {
@@ -228,6 +234,14 @@ export struct AccountLoginView {
                 .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.removeCredential())
+              Button('暂不登录，返回', { type: ButtonType.Capsule })
+                .width('100%')
+                .height(40)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(textSecondary(this.dark()))
+                .backgroundColor(controlBg(this.dark(), this.immersive()))
+                .onClick(() => this.onClose())
             }
             .width('100%')
             .padding(18)
@@ -243,6 +257,7 @@ export struct AccountLoginView {
                 .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
                 .padding({ left: 6, right: 6 })
                 .width('100%')
+                .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
             }
           }
           .width('100%')
@@ -250,12 +265,13 @@ export struct AccountLoginView {
         }
         .layoutWeight(1)
         .width('100%')
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       } else if (this.useCookie) {
         Column({ space: 14 }) {
           Column({ space: 14 }) {
-            Text('从浏览器开发者工具复制该平台请求的完整 Cookie 请求头。Cookie 只保存在本机应用数据中。')
+            Text('从浏览器开发者工具复制该平台请求的完整 Cookie 请求头。Cookie 只保存在本机应用数据中；若暂不需要同步，可随时返回使用本地功能。')
               .fontSize(12)
-              .fontColor(textTertiary(this.dark()))
+              .fontColor(textSecondary(this.dark()))
               .lineHeight(20)
               .width('100%')
             TextArea({ text: this.cookieInput, placeholder: '粘贴完整 Cookie' })
@@ -263,7 +279,7 @@ export struct AccountLoginView {
               .height(180)
               .fontSize(12)
               .fontColor(textPrimary(this.dark()))
-              .placeholderColor(this.dark() ? TodoColors.secondaryDark : TodoColors.tertiary)
+              .placeholderColor(textSecondary(this.dark()))
               .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
               .borderWidth(this.immersive() ? 0.75 : 0)
               .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -276,8 +292,16 @@ export struct AccountLoginView {
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
               .fontColor(Color.White)
-              .backgroundColor(accentPrimary(this.dark()))
+              .backgroundColor(accentFill(this.dark()))
               .onClick(() => this.capture(this.cookieInput))
+            Button('暂不登录，返回', { type: ButtonType.Capsule })
+              .width('100%')
+              .height(40)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(textSecondary(this.dark()))
+              .backgroundColor(controlBg(this.dark(), this.immersive()))
+              .onClick(() => this.onClose())
           }
           .width('100%')
           .padding(18)
@@ -293,79 +317,100 @@ export struct AccountLoginView {
               .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
               .padding({ left: 6, right: 6 })
               .width('100%')
+              .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
           }
         }
         .layoutWeight(1)
         .width('100%')
         .padding(16)
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       } else {
         Column() {
-          Web({ src: loginUrl(this.source), controller: this.controller })
+          Column() {
+            Web({ src: loginUrl(this.source), controller: this.controller })
+              .width('100%')
+              .height('100%')
+              .javaScriptAccess(true)
+              .domStorageAccess(true)
+              .fileAccess(false)
+              .geolocationAccess(false)
+              .onLoadIntercept((event) => {
+                const raw = (event?.data?.getRequestUrl() ?? '').trim().toLowerCase();
+                const allowed = raw.startsWith('https://') || raw === 'about:blank' ||
+                  raw === 'http://i.chaoxing.com' || raw.startsWith('http://i.chaoxing.com/');
+                return !allowed;
+              })
+              .onSslErrorEvent((event) => {
+                event.handler.handleCancel();
+                this.message = '页面安全证书校验失败，已阻止加载';
+              })
+              .onPageEnd(() => {
+                if (this.disposed) return;
+                if (this.source !== 'water') {
+                  captureAccountIdentity(this.controller, this.store, this.source);
+                } else if (this.pendingWaterAccount.length > 0) {
+                  this.fillWaterCredential();
+                }
+              })
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
+
+          Column({ space: 8 }) {
+            if (this.message.length > 0) {
+              Text(this.message)
+                .fontSize(11)
+                .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
+                .width('100%')
+                .lineHeight(17)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .borderRadius(12)
+                .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+                .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
+            }
+            Row({ space: 10 }) {
+              Button('暂不登录', { type: ButtonType.Capsule })
+                .height(42)
+                .padding({ left: 16, right: 16 })
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(textSecondary(this.dark()))
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .backgroundColor(controlBg(this.dark(), this.immersive()))
+                .onClick(() => this.onClose())
+              Button('我已完成登录，保存会话', { type: ButtonType.Capsule })
+                .layoutWeight(1)
+                .height(42)
+                .fontSize(14)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .backgroundColor(accentFill(this.dark()))
+                .onClick(() => {
+                  try {
+                    const cookie = this.source === 'water'
+                      ? WebSessionService.capture(loginUrls(this.source))
+                      : webview.WebCookieManager.fetchCookieSync(loginUrl(this.source));
+                    this.capture(cookie);
+                    if (this.source === 'water') WebSessionService.flush();
+                  } catch (_) {
+                    this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
+                  }
+                })
+            }
             .width('100%')
-            .height('100%')
-            .javaScriptAccess(true)
-            .domStorageAccess(true)
-            .fileAccess(false)
-            .geolocationAccess(false)
-            .onLoadIntercept((event) => {
-              const raw = (event?.data?.getRequestUrl() ?? '').trim().toLowerCase();
-              const allowed = raw.startsWith('https://') || raw === 'about:blank' ||
-                raw === 'http://i.chaoxing.com' || raw.startsWith('http://i.chaoxing.com/');
-              return !allowed;
-            })
-            .onSslErrorEvent((event) => {
-              event.handler.handleCancel();
-              this.message = '页面安全证书校验失败，已阻止加载';
-            })
-            .onPageEnd(() => {
-              if (this.disposed) return;
-              if (this.source !== 'water') {
-                captureAccountIdentity(this.controller, this.store, this.source);
-              } else if (this.pendingWaterAccount.length > 0) {
-                this.fillWaterCredential();
-              }
-            })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 10, bottom: 14 })
+          .backgroundColor(cardBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
         }
         .layoutWeight(1)
         .width('100%')
-        .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
-
-        Column({ space: 8 }) {
-          if (this.message.length > 0) {
-            Text(this.message)
-              .fontSize(11)
-              .fontColor(this.message.indexOf('成功') >= 0 ? accentPrimary(this.dark()) : overduePrimary(this.dark()))
-              .width('100%')
-              .lineHeight(17)
-              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-              .borderWidth(this.immersive() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-              .borderRadius(12)
-              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-          }
-          Button('我已完成登录，保存会话', { type: ButtonType.Capsule })
-            .width('100%')
-            .height(42)
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(Color.White)
-            .backgroundColor(accentPrimary(this.dark()))
-            .onClick(() => {
-              try {
-                const cookie = this.source === 'water'
-                  ? WebSessionService.capture(loginUrls(this.source))
-                  : webview.WebCookieManager.fetchCookieSync(loginUrl(this.source));
-                this.capture(cookie);
-                if (this.source === 'water') WebSessionService.flush();
-              } catch (_) {
-                this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
-              }
-            })
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 10, bottom: 14 })
-        .backgroundColor(cardBg(this.dark(), this.immersive()))
-        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
     }
     .width('100%')

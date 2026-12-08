@@ -3,6 +3,7 @@ import { ExamInfo, GradeInfo } from '../model/Academic';
 import { academicYearOptions } from '../service/AcademicPicker';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   borderHairline,
   overduePrimary,
@@ -201,7 +202,7 @@ export struct AcademicView {
       new GradeBucket('90+', accentPrimary(this.dark()), c90),
       new GradeBucket('80–89', this.dark() ? TodoColors.waterDark : TodoColors.water, c80),
       new GradeBucket('70–79', this.dark() ? TodoColors.warningBorderDark : TodoColors.warningBorder, c70),
-      new GradeBucket('60–69', this.dark() ? '#8FA2BE' : '#6C7D99', c60),
+      new GradeBucket('60–69', this.dark() ? '#8FA2BE' : '#5E6E87', c60),
       new GradeBucket('<60', overduePrimary(this.dark()), cFail)
     ];
   }
@@ -458,9 +459,9 @@ export struct AcademicView {
         ForEach(this.gradeDistribution(grades), (bucket: GradeBucket) => {
           Row({ space: 4 }) {
             Column()
-              .width(7)
-              .height(7)
-              .borderRadius(3.5)
+              .width(8)
+              .height(8)
+              .borderRadius(4)
               .backgroundColor(bucket.color)
             Text(`${bucket.label}`)
               .fontSize(10.5)
@@ -569,7 +570,7 @@ export struct AcademicView {
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
         .fontColor(Color.White)
-        .backgroundColor(accentPrimary(this.dark()))
+        .backgroundColor(accentFill(this.dark()))
         .padding({ left: 22, right: 22 })
         .onClick(() => this.openAcademicWeb())
     }

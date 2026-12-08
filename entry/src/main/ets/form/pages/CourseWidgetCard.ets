@@ -14,7 +14,11 @@ struct CourseWidgetCard {
   }
 
   private secondaryColor(): string {
-    return this.dark ? '#C8C6C4' : '#5C5C5C';
+    return this.dark ? '#D2D6DE' : '#45484F';
+  }
+
+  private accentColor(): string {
+    return this.dark ? '#75ACFF' : '#1B58C4';
   }
 
   private compact(): boolean {
@@ -30,8 +34,8 @@ struct CourseWidgetCard {
           .fontColor(this.textColor())
         Blank()
         Button(this.compact() ? '↻' : '刷新')
-          .fontSize(11)
-          .fontColor('#2564CF')
+          .fontSize(this.compact() ? 14 : 12)
+          .fontColor(this.accentColor())
           .backgroundColor(Color.Transparent)
           .height(24)
           .padding({ left: 6, right: 6, top: 0, bottom: 0 })
@@ -67,7 +71,7 @@ struct CourseWidgetCard {
                   Text(item.startTime)
                     .fontSize(13)
                     .fontWeight(FontWeight.Medium)
-                    .fontColor('#2564CF')
+                    .fontColor(this.accentColor())
                   Text(item.endTime)
                     .fontSize(10)
                     .fontColor(this.secondaryColor())
@@ -116,8 +120,8 @@ struct CourseWidgetCard {
       }
 
       Button('查看课表')
-        .fontSize(10)
-        .fontColor('#2564CF')
+        .fontSize(11)
+        .fontColor(this.accentColor())
         .backgroundColor(Color.Transparent)
         .width('100%')
         .height(22)

@@ -11,22 +11,22 @@ export class CoursePalette {
 }
 
 const LIGHT_PALETTES: CoursePalette[] = [
-  new CoursePalette('#E3F0FC', '#4F94D4', '#14456F'),
-  new CoursePalette('#E6F6EC', '#57B57C', '#14522F'),
-  new CoursePalette('#FDEDE4', '#DF8D58', '#7A3410'),
-  new CoursePalette('#F3E9FB', '#9C6FD4', '#4A2373'),
-  new CoursePalette('#FDE9EF', '#D96C91', '#7A1636'),
-  new CoursePalette('#E4F5F6', '#54ACB1', '#0F4A4E'),
-  new CoursePalette('#FBF3DC', '#C7A548', '#5F4A0B'),
-  new CoursePalette('#ECEEF2', '#8492A6', '#2C3542')
+  new CoursePalette('#E3F0FC', '#2E74BA', '#14456F'),
+  new CoursePalette('#E6F6EC', '#2D8A54', '#14522F'),
+  new CoursePalette('#FDEDE4', '#BD6228', '#7A3410'),
+  new CoursePalette('#F3E9FB', '#7E4EB8', '#4A2373'),
+  new CoursePalette('#FDE9EF', '#BA3E69', '#7A1636'),
+  new CoursePalette('#E4F5F6', '#267F85', '#0F4A4E'),
+  new CoursePalette('#FBF3DC', '#94741A', '#5F4A0B'),
+  new CoursePalette('#ECEEF2', '#5C697C', '#2C3542')
 ];
 
 const DARK_PALETTES: CoursePalette[] = [
-  new CoursePalette('#1B3A5C', '#4C8DFF', '#D6E6FF'),
+  new CoursePalette('#1B3A5C', '#5E9BFF', '#D6E6FF'),
   new CoursePalette('#1B4530', '#4FBF85', '#D3F3E1'),
   new CoursePalette('#4A2E17', '#E0954F', '#FBE4CE'),
-  new CoursePalette('#38235C', '#A57BE8', '#E8DBFB'),
-  new CoursePalette('#4E1D31', '#E07A9E', '#FBD9E4'),
+  new CoursePalette('#38235C', '#B48CF0', '#E8DBFB'),
+  new CoursePalette('#4E1D31', '#E884A6', '#FBD9E4'),
   new CoursePalette('#123F45', '#4FB3BC', '#D2F1F3'),
   new CoursePalette('#43390F', '#D4B44A', '#F7ECC7'),
   new CoursePalette('#2E3540', '#93A2B8', '#DFE5ED')

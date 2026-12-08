@@ -6,6 +6,7 @@ import {
   TodoRadius,
   accentPrimary,
   overduePrimary,
+  starColor,
   textPrimary,
   textSecondary,
   textTertiary
@@ -209,7 +210,7 @@ export struct TodoRow {
           Text(this.store.isStarred(this.item) ? '★' : '☆')
             .fontSize(17)
             .fontColor(this.store.isStarred(this.item)
-              ? '#E5A100'
+              ? starColor(this.store.isDark())
               : textTertiary(this.store.isDark()))
         }
         .width(34)
@@ -237,7 +238,6 @@ export struct TodoRow {
     })
     .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
     .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
-    .opacity(this.isSettled() ? 0.62 : 1)
     .onClick(() => this.onOpen(this.item))
   }
 }

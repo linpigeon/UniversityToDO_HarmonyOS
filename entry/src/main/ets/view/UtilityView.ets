@@ -1,3 +1,4 @@
+import { curves } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { ElectricityRoom, WaterBill } from '../model/Utility';
 import {
@@ -10,12 +11,14 @@ import {
 } from '../service/UtilityUsageStats';
 import {
   TodoColors,
+  accentFill,
   accentPrimary,
   borderHairline,
   overduePrimary,
   textPrimary,
   textSecondary,
-  textTertiary
+  textTertiary,
+  waterFill
 } from './Theme';
 import {
   cardBg,
@@ -383,10 +386,12 @@ export struct UtilityView {
       Row({ space: 8 }) {
         Row({ space: 6 }) {
           Column()
-            .width(7)
-            .height(7)
+            .width(8)
+            .height(8)
             .borderRadius(4)
-            .backgroundColor(bill.waterType.indexOf('热') >= 0 ? '#E07A2F' : this.waterColor())
+            .backgroundColor(bill.waterType.indexOf('热') >= 0
+              ? (this.dark() ? '#F28E49' : '#B84A0A')
+              : this.waterColor())
           Text(bill.waterType)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
@@ -571,10 +576,10 @@ export struct UtilityView {
       Row({ space: 10 }) {
         Column() {
           Column()
-            .width(11)
-            .height(11)
+            .width(13)
+            .height(13)
             .backgroundColor(this.waterColor())
-            .borderRadius({ topLeft: 1, topRight: 8, bottomLeft: 8, bottomRight: 8 })
+            .borderRadius({ topLeft: 2, topRight: 10, bottomLeft: 10, bottomRight: 10 })
             .rotate({ angle: 45 })
             .margin({ top: 2 })
         }
@@ -606,7 +611,7 @@ export struct UtilityView {
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.immersive() ? this.waterColor() : Color.White)
-          .backgroundColor(this.immersive() ? softAccentGlassBg(this.dark(), true) : this.waterColor())
+          .backgroundColor(this.immersive() ? softAccentGlassBg(this.dark(), true) : waterFill(this.dark()))
           .borderWidth(this.immersive() ? 0.75 : 0)
           .borderColor(glassHighlightColor(this.dark(), this.immersive()))
           .padding({ left: 14, right: 14 })
@@ -842,7 +847,7 @@ export struct UtilityView {
                   .borderRadius(point.hasValue
                     ? { topLeft: 5, topRight: 5, bottomLeft: 2, bottomRight: 2 }
                     : 2)
-                  .animation({ duration: 220, curve: Curve.EaseOut })
+                  .animation({ curve: curves.springMotion(0.35, 0.88) })
               }
               .width('100%')
               .height(116)
@@ -885,9 +890,9 @@ export struct UtilityView {
     Column({ space: 12 }) {
       Row({ space: 10 }) {
         Row({ space: 2.5 }) {
-          Column().width(3.5).height(7).borderRadius(1.5).backgroundColor(this.accentColor())
-          Column().width(3.5).height(13).borderRadius(1.5).backgroundColor(this.accentColor())
-          Column().width(3.5).height(10).borderRadius(1.5).backgroundColor(this.accentColor())
+          Column().width(3.5).height(12).borderRadius(1.5).backgroundColor(this.accentColor())
+          Column().width(3.5).height(18).borderRadius(1.5).backgroundColor(this.accentColor())
+          Column().width(3.5).height(14).borderRadius(1.5).backgroundColor(this.accentColor())
         }
         .width(32)
         .height(32)
@@ -895,7 +900,7 @@ export struct UtilityView {
         .backgroundColor(this.accentSoftColor())
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Bottom)
-        .padding({ bottom: 9 })
+        .padding({ bottom: 7 })
 
         Text('用量趋势')
           .fontSize(15)
@@ -1017,12 +1022,12 @@ export struct UtilityView {
             Text('!')
               .fontSize(12)
               .fontWeight(FontWeight.Bold)
-              .fontColor(Color.White)
+              .fontColor(this.dark() ? '#1B1B1B' : Color.White)
           }
           .width(22)
           .height(22)
           .borderRadius(11)
-          .backgroundColor(this.warningBorderColor())
+          .backgroundColor(this.dark() ? TodoColors.warningTextDark : TodoColors.warningText)
           .justifyContent(FlexAlign.Center)
           .alignItems(HorizontalAlign.Center)
 
@@ -1101,7 +1106,7 @@ export struct UtilityView {
             .fontSize(12.5)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(this.accentColor())
+            .backgroundColor(accentFill(this.dark()))
             .padding({ left: 16, right: 16 })
             .onClick(() => this.saveAccount())
         }

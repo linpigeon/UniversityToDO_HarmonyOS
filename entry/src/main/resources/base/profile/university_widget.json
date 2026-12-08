@@ -20,7 +20,7 @@
     },
     {
       "name": "university_todo_widget",
-      "displayName": "大学事项",
+      "displayName": "UniversityToDo",
       "description": "我的一天/计划内与公告",
       "src": "./ets/form/pages/TodoWidgetCard.ets",
       "uiSyntax": "arkts",
