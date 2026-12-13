@@ -56,6 +56,7 @@ export class ClassSession {
   id: string = '';
   scheduleItemId: string = '';
   name: string = '';
+  teacher: string = '';
   location: string = '';
   date: string = '';
   startTime: string = '08:00';

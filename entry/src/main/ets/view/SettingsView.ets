@@ -1121,9 +1121,54 @@ export struct SettingsView {
         }
         .width('100%')
 
-        Button('预览课中样式（约 5 分钟）', { type: ButtonType.Capsule })
+        Row({ space: 8 }) {
+          Button('预览课前样式', { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.softButtonFg())
+            .backgroundColor(this.softButtonBg())
+            .enabled(this.store.settings.courseLiveViewEnabled)
+            .opacity(this.store.settings.courseLiveViewEnabled ? 1 : 0.55)
+            .onClick(() => {
+              this.liveViewHint = '正在启动课前样式预览…';
+              this.store.previewCourseLiveView('upcoming').then((message: string) => {
+                this.liveViewHint = message;
+                this.message = message;
+              }).catch((error: Error) => {
+                const errText = `实况窗预览失败：${error.message}`;
+                this.liveViewHint = errText;
+                this.message = errText;
+              });
+            })
+
+          Button('预览课中样式', { type: ButtonType.Capsule })
+            .layoutWeight(1)
+            .height(42)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.softButtonFg())
+            .backgroundColor(this.softButtonBg())
+            .enabled(this.store.settings.courseLiveViewEnabled)
+            .opacity(this.store.settings.courseLiveViewEnabled ? 1 : 0.55)
+            .onClick(() => {
+              this.liveViewHint = '正在启动课中样式预览…';
+              this.store.previewCourseLiveView('current').then((message: string) => {
+                this.liveViewHint = message;
+                this.message = message;
+              }).catch((error: Error) => {
+                const errText = `实况窗预览失败：${error.message}`;
+                this.liveViewHint = errText;
+                this.message = errText;
+              });
+            })
+        }
+        .width('100%')
+
+        Button('立即结束预览', { type: ButtonType.Capsule })
           .width('100%')
-          .height(44)
+          .height(42)
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.softButtonFg())
@@ -1131,12 +1176,12 @@ export struct SettingsView {
           .enabled(this.store.settings.courseLiveViewEnabled)
           .opacity(this.store.settings.courseLiveViewEnabled ? 1 : 0.55)
           .onClick(() => {
-            this.liveViewHint = '正在启动实况窗预览…';
-            this.store.previewCourseLiveView().then((message: string) => {
+            this.liveViewHint = '正在结束实况窗预览…';
+            this.store.stopCourseLiveViewPreview().then((message: string) => {
               this.liveViewHint = message;
               this.message = message;
             }).catch((error: Error) => {
-              const errText = `实况窗预览失败：${error.message}`;
+              const errText = `结束实况窗预览失败：${error.message}`;
               this.liveViewHint = errText;
               this.message = errText;
             });

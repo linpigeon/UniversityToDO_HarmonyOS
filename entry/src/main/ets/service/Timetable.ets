@@ -115,6 +115,7 @@ export class Timetable {
         session.id = `${item.id}:${dateKey(date)}`;
         session.scheduleItemId = item.id;
         session.name = item.name;
+        session.teacher = item.teacher;
         session.location = item.location;
         session.date = dateKey(date);
         session.startTime = time[0];

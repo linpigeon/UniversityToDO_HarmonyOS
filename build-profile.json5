@@ -24,6 +24,10 @@
           {
             "name": "Push Kit",
             "capability": "com.huawei.service.push.base_service"
+          },
+          {
+            "name": "Live View Kit",
+            "capability": "com.huawei.service.liveView.entry"
           }
         ]
       }

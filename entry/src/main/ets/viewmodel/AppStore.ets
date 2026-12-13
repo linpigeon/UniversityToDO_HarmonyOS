@@ -203,7 +203,7 @@ export class AppStore {
     if (this.initialized) {
       return;
     }
-    this.allowLiveView = !background;
+    this.allowLiveView = true;
     try {
       this.currentVersion = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).versionName;
     } catch (_) {
@@ -317,16 +317,21 @@ export class AppStore {
     }
   }
 
-  async previewCourseLiveView(): Promise<string> {
+  isCourseLiveViewPreviewActive(): boolean {
+    return Date.now() < this.coursePreviewUntil;
+  }
+
+  async previewCourseLiveView(mode: 'current' | 'upcoming' = 'current'): Promise<string> {
     if (!this.settings.courseLiveViewEnabled) return '请先开启课程实况窗';
     if (!this.allowLiveView || this.liveViewBusy) return '课程实况窗正在更新，请稍后重试';
     const now = Date.now();
-    const start = new Date(now - 12 * 60000);
-    const end = new Date(now + 38 * 60000);
+    const start = mode === 'upcoming' ? new Date(now + 15 * 60000) : new Date(now - 12 * 60000);
+    const end = mode === 'upcoming' ? new Date(now + 115 * 60000) : new Date(now + 38 * 60000);
     const session = new ClassSession();
     session.id = 'course-live-view-preview';
     session.scheduleItemId = 'course-live-view-preview';
     session.name = '信号与系统';
+    session.teacher = '邱杨';
     session.location = '六教 M206';
     session.date = dateKey(start);
     session.startTime = start.toTimeString().substring(0, 5);
@@ -342,10 +347,45 @@ export class AppStore {
         this.coursePreviewUntil = 0;
         return this.liveViewStatus;
       }
-      return '课中样式预览已显示，可查看状态栏胶囊、通知中心和锁屏；约 5 分钟后恢复真实课程状态';
+      return mode === 'upcoming'
+        ? '课前样式预览已显示，可查看状态栏胶囊、通知中心和锁屏；约 5 分钟后恢复真实课程状态'
+        : '课中样式预览已显示，可查看状态栏胶囊、通知中心和锁屏；约 5 分钟后恢复真实课程状态';
     } catch (error) {
       this.coursePreviewUntil = 0;
       this.liveViewStatus = `课程实况窗预览失败：${this.errorMessage(error)}`;
+      return this.liveViewStatus;
+    } finally {
+      this.liveViewBusy = false;
+      this.notify();
+    }
+  }
+
+  async stopCourseLiveViewPreview(): Promise<string> {
+    this.coursePreviewUntil = 0;
+    if (this.liveViewBusy) return '课程实况窗正在更新，请稍后重试';
+    this.liveViewBusy = true;
+    try {
+      const stopError = await this.courseLiveViewService.forceStop();
+      if (stopError.length > 0) {
+        this.liveViewStatus = stopError;
+        return stopError;
+      }
+      if (this.settings.courseLiveViewEnabled) {
+        const timeline = buildCourseTimeline(this.todayClasses(), Date.now());
+        if (timeline !== null) {
+          this.liveViewStatus = await this.courseLiveViewService.synchronize(timeline);
+          if (this.liveViewStatus.length > 0) {
+            return this.liveViewStatus;
+          }
+        } else {
+          this.liveViewStatus = '';
+        }
+      } else {
+        this.liveViewStatus = '';
+      }
+      return '已结束实况窗预览';
+    } catch (error) {
+      this.liveViewStatus = `结束实况窗预览失败：${this.errorMessage(error)}`;
       return this.liveViewStatus;
     } finally {
       this.liveViewBusy = false;
