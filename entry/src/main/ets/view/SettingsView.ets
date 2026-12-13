@@ -48,7 +48,7 @@ export struct SettingsView {
   @State private backupBusy: boolean = false;
   @State private confirmLogoutSource: string = '';
   @State private cloudPushConfirmVisible: boolean = false;
-  @State private legalDocVisible: boolean = false;
+  @Link legalDocVisible: boolean;
   @State private legalDocKind: LegalDocKind = 'agreement';
 
   private openLegalDoc(kind: LegalDocKind): void {
@@ -1563,7 +1563,7 @@ export struct SettingsView {
           .fontSize(12)
           .fontColor(this.hintTextColor())
           .width('100%')
-        TextInput({ text: this.store.settings.watchBundleName, placeholder: 'com.example.universityreminder.merged' })
+        TextInput({ text: this.store.settings.watchBundleName, placeholder: 'com.CompanyName.UniversityTodos' })
           .fontColor(this.textColor())
           .placeholderColor(this.hintTextColor())
           .backgroundColor(this.inputBackground())

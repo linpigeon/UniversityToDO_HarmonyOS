@@ -3,6 +3,7 @@
     "products": [
       {
         "name": "default",
+        "signingConfig": "push",
         "compatibleSdkVersion": "26.0.0",
         "targetSdkVersion": "26.0.0",
         "runtimeOS": "HarmonyOS"
@@ -18,7 +19,7 @@
     ],
     "capabilities": [
       {
-        "bundleName": "com.example.universityreminder.merged",
+        "bundleName": "com.CompanyName.UniversityTodos",
         "config": [
           {
             "name": "Push Kit",

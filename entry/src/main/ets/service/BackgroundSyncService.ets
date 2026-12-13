@@ -9,7 +9,7 @@ export class BackgroundSyncService {
   static async configure(minutes: number): Promise<string> {
     const work: workScheduler.WorkInfo = {
       workId: WORK_ID,
-      bundleName: 'com.example.universityreminder.merged',
+      bundleName: 'com.CompanyName.UniversityTodos',
       abilityName: 'BackgroundSyncAbility',
       isPersisted: true,
       isRepeat: true,

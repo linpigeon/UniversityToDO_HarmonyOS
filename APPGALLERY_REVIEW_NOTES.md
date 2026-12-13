@@ -9,7 +9,7 @@
 ```text
 【应用基本信息】
 - 应用名称：UniversityToDo
-- 包名：com.example.universityreminder.merged
+- 包名：com.CompanyName.UniversityTodos
 - 开发者：Linpigeon、Max
 - 运营主体：老牧师
 

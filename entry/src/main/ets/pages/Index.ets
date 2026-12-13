@@ -67,6 +67,8 @@ struct Index {
   @State private waterWebOpen: boolean = false;
   @State private loginSource: string = '';
   @State private onboardingVisible: boolean = false;
+  @State private settingsLegalDocVisible: boolean = false;
+  @State private onboardingLegalDocVisible: boolean = false;
   @State private safeTop: number = 0;
   @State private safeBottom: number = 0;
   private minuteTimer: number = -1;
@@ -263,6 +265,7 @@ struct Index {
     this.drawerOpen = false;
     if (index !== 3) {
       this.settingsSection = '';
+      this.settingsLegalDocVisible = false;
     }
     this.lastStoreTabIndex = index;
     if (index === 0) {
@@ -411,6 +414,12 @@ struct Index {
       return true;
     }
     if (this.onboardingVisible) {
+      if (this.onboardingLegalDocVisible) {
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+          this.onboardingLegalDocVisible = false;
+        });
+        return true;
+      }
       this.closeOnboarding();
       return true;
     }
@@ -439,6 +448,12 @@ struct Index {
       return true;
     }
     if (this.store.settingsOpen) {
+      if (this.settingsLegalDocVisible) {
+        this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+          this.settingsLegalDocVisible = false;
+        });
+        return true;
+      }
       if (this.settingsSection.length > 0) {
         this.settingsSection = '';
         return true;
@@ -470,6 +485,7 @@ struct Index {
   }
 
   private closeOnboarding(): void {
+    this.onboardingLegalDocVisible = false;
     this.store.finishOnboarding().then(() => {
       this.onboardingVisible = false;
     }).catch((error: Error) => {
@@ -658,6 +674,7 @@ struct Index {
         SettingsView({
           store: this.store,
           activeSection: $settingsSection,
+          legalDocVisible: $settingsLegalDocVisible,
           onBack: () => {
             this.store.closeSettings();
             this.syncTabIndexFromStore();
@@ -765,6 +782,7 @@ struct Index {
               SettingsView({
                 store: this.store,
                 activeSection: $settingsSection,
+                legalDocVisible: $settingsLegalDocVisible,
                 onBack: () => this.store.closeSettings(),
                 onLogin: (source: string) => this.loginSource = source,
                 onTutorial: () => this.onboardingVisible = true
@@ -897,6 +915,7 @@ struct Index {
         if (this.onboardingVisible) {
           OnboardingView({
             store: this.store,
+            legalDocVisible: $onboardingLegalDocVisible,
             onClose: () => this.closeOnboarding(),
             onLogin: (source: string) => this.loginSource = source
           })

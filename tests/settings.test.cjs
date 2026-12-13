@@ -8,7 +8,7 @@ const settings = AppSettings.from({
   notifyElectricityLowBalance: false,
   showWaterHistory: true,
   notifyWaterBill: false,
-  watchBundleName: 'com.example.universityreminder.merged',
+  watchBundleName: 'com.CompanyName.UniversityTodos',
   watchFingerprint: 'abc',
   cloudPushEnabled: true,
   cloudPushUrl: 'https://push.example.com',

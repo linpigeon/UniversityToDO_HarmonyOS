@@ -82,7 +82,7 @@ export class CourseLiveViewService {
       aliveTime: timeline.aliveSeconds,
       clickAction: await wantAgent.getWantAgent({
         wants: [{
-          bundleName: 'com.example.universityreminder.merged',
+          bundleName: 'com.CompanyName.UniversityTodos',
           abilityName: 'EntryAbility',
           parameters: { target: 'timetable' }
         }],

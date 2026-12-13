@@ -38,7 +38,7 @@ export struct OnboardingView {
   @State private jwUrl: string = '';
   @State private message: string = '';
   @State private saving: boolean = false;
-  @State private legalDocVisible: boolean = false;
+  @Link legalDocVisible: boolean;
   @State private legalDocKind: LegalDocKind = 'agreement';
 
   private openLegalDoc(kind: LegalDocKind): void {
@@ -184,29 +184,6 @@ export struct OnboardingView {
   build() {
     Stack() {
       Column({ space: 16 }) {
-      Row({ space: 8 }) {
-        Text('使用即代表您已阅读并同意')
-          .fontSize(11)
-          .fontColor(textSecondary(this.dark()))
-        Text('《用户协议》')
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(accentPrimary(this.dark()))
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => this.openLegalDoc('agreement'))
-        Text('与')
-          .fontSize(11)
-          .fontColor(textSecondary(this.dark()))
-        Text('《隐私政策》')
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(accentPrimary(this.dark()))
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => this.openLegalDoc('privacy'))
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.Center)
-
       Row({ space: 12 }) {
         Column() {
           SymbolGlyph($r('sys.symbol.checkmark_circle'))
