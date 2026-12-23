@@ -1,6 +1,7 @@
 import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { SymbolGlyphModifier, curves, uiMaterial } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
+import { isValidJwUrl } from '../model/AppSettings';
 import { TodoItem, TodoKind } from '../model/TodoItem';
 import { ClassSession, ScheduleItem } from '../model/Schedule';
 import {
@@ -38,11 +39,14 @@ import { AccountLoginView } from '../view/AccountLoginView';
 import { JwImportView } from '../view/JwImportView';
 import { PeriodsEditor } from '../view/PeriodsEditor';
 import { AcademicView } from '../view/AcademicView';
+import { YktPptView } from '../view/YktPptView';
 import { UtilityView } from '../view/UtilityView';
+import { CampusPortalWebView } from '../view/CampusPortalWebView';
 import { WidgetNavigation } from '../service/WidgetNavigation';
 import { ScheduleTextImportView } from '../view/ScheduleTextImportView';
 import { OnboardingView } from '../view/OnboardingView';
 import { applySystemBars, registerColorModeListener, SystemBarInsets } from '../service/SystemBars';
+import { registerForegroundListener } from '../service/AppLifecycle';
 
 @Entry
 @Component
@@ -65,6 +69,7 @@ struct Index {
   @State private periodsEditorVisible: boolean = false;
   @State private academicWebOpen: boolean = false;
   @State private waterWebOpen: boolean = false;
+  @State private portalWebOpen: boolean = false;
   @State private loginSource: string = '';
   @State private onboardingVisible: boolean = false;
   @State private settingsLegalDocVisible: boolean = false;
@@ -75,6 +80,8 @@ struct Index {
   private pendingWidgetTarget: string = '';
   private gestureStartedWithDrawer: boolean = false;
   private gestureStartX: number = -1;
+  private drawerSuppressAt: number = 0;
+  private gestureSuppressed: boolean = false;
   private areaWidth: number = -1;
   private areaHeight: number = -1;
   private lastStoreTabIndex: number = 0;
@@ -112,6 +119,9 @@ struct Index {
       });
     WidgetNavigation.register((target: string) => this.openWidgetTarget(target));
     registerColorModeListener((dark: boolean) => this.store.setSystemDark(dark));
+    registerForegroundListener(() => {
+      this.store.onAppForeground().catch(() => {});
+    });
     this.minuteTimer = setInterval(() => {
       if (this.store.settings.themeModeIndex === 2) {
         const currentContext = getContext(this) as common.UIAbilityContext;
@@ -125,8 +135,10 @@ struct Index {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.store.dispose();
     WidgetNavigation.register(null);
     registerColorModeListener(null);
+    registerForegroundListener(null);
     if (this.minuteTimer >= 0) {
       clearInterval(this.minuteTimer);
     }
@@ -157,6 +169,7 @@ struct Index {
     this.periodsEditorVisible = false;
     this.academicWebOpen = false;
     this.waterWebOpen = false;
+    this.portalWebOpen = false;
     this.loginSource = '';
     this.settingsSection = '';
     try {
@@ -201,17 +214,29 @@ struct Index {
   }
 
   private isTodoNav(nav: string): boolean {
-    return nav !== 'timetable' && nav !== 'utility' && nav !== 'exams';
+    return nav !== 'timetable' && nav !== 'ppt' && nav !== 'utility' && nav !== 'exams';
+  }
+
+  private hasMobileFullPageOverlay(): boolean {
+    return !this.isWide && !this.store.settingsOpen &&
+      (this.store.selectedItem !== null || this.store.selectedNav === 'ppt');
+  }
+
+  private settingsTabIndex(): number {
+    return this.store.settings.enableUtilityModule ? 3 : 2;
   }
 
   private bottomTabIndex(): number {
+    if (this.store.isGlobalSearchMode()) {
+      return 0;
+    }
     if (this.store.settingsOpen) {
-      return 3;
+      return this.settingsTabIndex();
     }
     if (this.store.selectedNav === 'timetable') {
       return 1;
     }
-    if (this.store.selectedNav === 'utility') {
+    if (this.store.settings.enableUtilityModule && this.store.selectedNav === 'utility') {
       return 2;
     }
     return 0;
@@ -240,11 +265,11 @@ struct Index {
     if (this.isWide || !this.store.initialized || this.drawerOpen) {
       return true;
     }
-    if (!this.store.settingsOpen && (this.store.selectedNav === 'exams' ||
+    if (!this.store.settingsOpen && (this.store.selectedNav === 'exams' || this.store.selectedNav === 'ppt' ||
       this.store.selectedItem !== null || this.store.selectedCourse !== null)) {
       return true;
     }
-    if (this.academicWebOpen || this.waterWebOpen || this.jwImportVisible ||
+    if (this.academicWebOpen || this.waterWebOpen || this.portalWebOpen || this.jwImportVisible ||
       this.scheduleTextImportVisible || this.onboardingVisible || this.loginSource.length > 0) {
       return true;
     }
@@ -263,7 +288,8 @@ struct Index {
 
   private applyBottomTabNavigation(index: number): void {
     this.drawerOpen = false;
-    if (index !== 3) {
+    const settingsIdx = this.settingsTabIndex();
+    if (index !== settingsIdx) {
       this.settingsSection = '';
       this.settingsLegalDocVisible = false;
     }
@@ -288,13 +314,13 @@ struct Index {
       }
       return;
     }
-    if (index === 2) {
+    if (this.store.settings.enableUtilityModule && index === 2) {
       if (this.store.settingsOpen || this.store.selectedNav !== 'utility') {
         this.store.selectNavigation('utility');
       }
       return;
     }
-    if (index === 3) {
+    if (index === settingsIdx) {
       if (!this.store.settingsOpen) {
         this.store.openSettings();
       }
@@ -348,17 +374,8 @@ struct Index {
 
   private openJwImport(): void {
     const url = this.store.settings.jwUrl.trim();
-    if (url.length === 0) {
-      this.store.statusMessage = '请先在设置 → 账号中填写教务系统 https 地址，再导入课表';
-      this.store.openSettings();
-      this.syncTabIndexFromStore();
-      return;
-    }
-    if (!url.startsWith('https://')) {
-      this.store.statusMessage = '教务系统地址必须以 https:// 开头，请先在设置中修正';
-      this.store.openSettings();
-      this.syncTabIndexFromStore();
-      return;
+    if (url.length > 0 && !isValidJwUrl(url)) {
+      this.store.statusMessage = '教务系统地址格式无效，请在导入页重新选校或修正地址';
     }
     this.jwImportVisible = true;
   }
@@ -409,6 +426,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.portalWebOpen) {
+      this.portalWebOpen = false;
+      return true;
+    }
     if (this.loginSource.length > 0) {
       this.loginSource = '';
       return true;
@@ -467,6 +488,11 @@ struct Index {
       this.store.selectCourse(null);
       return true;
     }
+    if (this.store.isGlobalSearchMode()) {
+      this.store.exitGlobalSearch(true);
+      this.syncTabIndexFromStore();
+      return true;
+    }
     if (this.store.selectedNav === 'exams' && this.academicWebOpen) {
       this.academicWebOpen = false;
       return true;
@@ -475,8 +501,8 @@ struct Index {
       this.waterWebOpen = false;
       return true;
     }
-    if (this.store.selectedNav === 'timetable' || this.store.selectedNav === 'exams' ||
-      this.store.selectedNav === 'utility') {
+    if (this.store.selectedNav === 'timetable' || this.store.selectedNav === 'ppt' ||
+      this.store.selectedNav === 'exams' || this.store.selectedNav === 'utility') {
       this.store.selectNavigation('myday');
       this.syncTabIndexFromStore();
       return true;
@@ -491,6 +517,29 @@ struct Index {
     }).catch((error: Error) => {
       this.store.statusMessage = `无法保存引导状态：${error.message}`;
     });
+  }
+
+  private handleOnboardingAction(target: string): void {
+    this.closeOnboarding();
+    switch (target) {
+      case 'accounts':
+        this.store.openSettings();
+        this.settingsSection = 'accounts';
+        break;
+      case 'timetable':
+        this.store.selectNavigation('timetable');
+        break;
+      case 'portal':
+        this.portalWebOpen = true;
+        break;
+      case 'cloudsync':
+        this.store.openSettings();
+        this.settingsSection = 'about';
+        break;
+      default:
+        break;
+    }
+    this.syncTabIndexFromStore();
   }
 
   private nextTodayClassSummary(): string {
@@ -546,7 +595,7 @@ struct Index {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        if (this.store.upcomingExam() !== null) {
+        if (this.store.settings.enableJwAcademic && this.store.upcomingExam() !== null) {
           Text(`近期考试：${this.store.upcomingExam()!.courseName}`)
             .fontSize(12)
             .fontColor(textSecondary(this.store.isDark()))
@@ -619,6 +668,9 @@ struct Index {
           store: this.store,
           showMenu: true,
           onMenu: () => this.drawerOpen = true,
+          onSuppressDrawerGesture: () => {
+            this.drawerSuppressAt = Date.now();
+          },
           onEdit: (item: TodoItem | null) => {
             this.editorItem = item;
             this.editorVisible = true;
@@ -655,20 +707,22 @@ struct Index {
       .opacity(this.tabOpacities[1])
       .zIndex(this.tabZIndexes[1])
 
-      TabContent() {
-        UtilityView({
-          store: this.store,
-          bottomPadding: this.waterWebOpen ? 0 : 88,
-          waterWebOpen: $waterWebOpen,
-          onBack: () => {
-            this.store.selectNavigation('myday');
-            this.syncTabIndexFromStore();
-          }
-        })
+      if (this.store.settings.enableUtilityModule) {
+        TabContent() {
+          UtilityView({
+            store: this.store,
+            bottomPadding: this.waterWebOpen ? 0 : 88,
+            waterWebOpen: $waterWebOpen,
+            onBack: () => {
+              this.store.selectNavigation('myday');
+              this.syncTabIndexFromStore();
+            }
+          })
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.bolt'), '水电费'))
+        .opacity(this.tabOpacities[2])
+        .zIndex(this.tabZIndexes[2])
       }
-      .tabBar(this.makeTabBarStyle($r('sys.symbol.bolt'), '水电费'))
-      .opacity(this.tabOpacities[2])
-      .zIndex(this.tabZIndexes[2])
 
       TabContent() {
         SettingsView({
@@ -680,12 +734,13 @@ struct Index {
             this.syncTabIndexFromStore();
           },
           onLogin: (source: string) => this.loginSource = source,
+          onOpenPortal: () => this.portalWebOpen = true,
           onTutorial: () => this.onboardingVisible = true
         })
       }
       .tabBar(this.makeTabBarStyle($r('sys.symbol.gearshape'), '设置'))
-      .opacity(this.tabOpacities[3])
-      .zIndex(this.tabZIndexes[3])
+      .opacity(this.tabOpacities[this.settingsTabIndex()])
+      .zIndex(this.tabZIndexes[this.settingsTabIndex()])
     }
     .width('100%')
     .height('100%')
@@ -711,6 +766,7 @@ struct Index {
       this.currentTabIndex = index;
       this.applyBottomTabNavigation(index);
     })
+    .visibility(this.hasMobileFullPageOverlay() ? Visibility.Hidden : Visibility.Visible)
   }
 
   build() {
@@ -776,21 +832,39 @@ struct Index {
             .animation({ curve: curves.springMotion(0.36, 0.88) }))
         } else if (this.isWide) {
           Row() {
-            SidebarView({ store: this.store })
+            SidebarView({
+              store: this.store,
+              onOpenPortal: () => this.portalWebOpen = true,
+              onTutorial: () => this.onboardingVisible = true
+            })
               .width(246)
-            if (this.store.settingsOpen) {
+            if (this.store.settingsOpen && !this.store.isGlobalSearchMode()) {
               SettingsView({
                 store: this.store,
                 activeSection: $settingsSection,
                 legalDocVisible: $settingsLegalDocVisible,
                 onBack: () => this.store.closeSettings(),
                 onLogin: (source: string) => this.loginSource = source,
+                onOpenPortal: () => this.portalWebOpen = true,
                 onTutorial: () => this.onboardingVisible = true
               })
                 .layoutWeight(1)
                 .transition(TransitionEffect.OPACITY
                   .animation({ curve: curves.springMotion(0.36, 0.88) }))
-            } else if (this.store.selectedNav === 'exams') {
+            } else if (this.store.selectedNav === 'ppt' && !this.store.isGlobalSearchMode()) {
+              YktPptView({
+                store: this.store,
+                bottomPadding: 0,
+                onBack: () => this.store.selectNavigation('myday'),
+                onLoginYkt: () => {
+                  this.loginSource = 'ykt';
+                }
+              })
+                .layoutWeight(1)
+                .transition(TransitionEffect.OPACITY
+                  .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            } else if (this.store.settings.enableJwAcademic && this.store.selectedNav === 'exams' &&
+              !this.store.isGlobalSearchMode()) {
               AcademicView({
                 store: this.store,
                 bottomPadding: 0,
@@ -800,7 +874,8 @@ struct Index {
                 .layoutWeight(1)
                 .transition(TransitionEffect.OPACITY
                   .animation({ curve: curves.springMotion(0.36, 0.88) }))
-            } else if (this.store.selectedNav === 'utility') {
+            } else if (this.store.settings.enableUtilityModule && this.store.selectedNav === 'utility' &&
+              !this.store.isGlobalSearchMode()) {
               UtilityView({
                 store: this.store,
                 bottomPadding: 0,
@@ -810,7 +885,7 @@ struct Index {
                 .layoutWeight(1)
                 .transition(TransitionEffect.OPACITY
                   .animation({ curve: curves.springMotion(0.36, 0.88) }))
-            } else if (this.store.selectedNav === 'timetable') {
+            } else if (this.store.selectedNav === 'timetable' && !this.store.isGlobalSearchMode()) {
               TimetableView({
                 store: this.store,
                 showBack: false,
@@ -871,7 +946,23 @@ struct Index {
         } else {
           this.mobileTabsContent()
 
-          if (!this.store.settingsOpen && this.store.selectedNav === 'exams') {
+          if (!this.store.settingsOpen && this.store.selectedNav === 'ppt') {
+            YktPptView({
+              store: this.store,
+              bottomPadding: 0,
+              onBack: () => {
+                this.store.selectNavigation('myday');
+                this.syncTabIndexFromStore();
+              },
+              onLoginYkt: () => {
+                this.loginSource = 'ykt';
+              }
+            })
+              .width('100%')
+              .height('100%')
+              .transition(TransitionEffect.OPACITY
+                .animation({ curve: curves.springMotion(0.36, 0.88) }))
+          } else if (!this.store.settingsOpen && this.store.settings.enableJwAcademic && this.store.selectedNav === 'exams') {
             Column() {
               AcademicView({
                 store: this.store,
@@ -917,7 +1008,8 @@ struct Index {
             store: this.store,
             legalDocVisible: $onboardingLegalDocVisible,
             onClose: () => this.closeOnboarding(),
-            onLogin: (source: string) => this.loginSource = source
+            onLogin: (source: string) => this.loginSource = source,
+            onJumpAction: (target: string) => this.handleOnboardingAction(target)
           })
             .transition(TransitionEffect.OPACITY
               .animation({ curve: curves.springMotion(0.36, 0.88) }))
@@ -939,6 +1031,14 @@ struct Index {
             .transition(TransitionEffect.OPACITY
               .animation({ curve: curves.springMotion(0.36, 0.88) }))
         }
+        if (this.portalWebOpen) {
+          CampusPortalWebView({
+            store: this.store,
+            onClose: () => this.portalWebOpen = false
+          })
+            .transition(TransitionEffect.OPACITY
+              .animation({ curve: curves.springMotion(0.36, 0.88) }))
+        }
         if (this.scheduleTextImportVisible) {
           ScheduleTextImportView({
             store: this.store,
@@ -956,7 +1056,9 @@ struct Index {
               detents: [SheetSize.LARGE, SheetSize.MEDIUM],
               dragBar: true,
               showClose: false,
-              backgroundColor: sheetBg(this.store.isDark(), this.store.useImmersiveGlass()),
+              backgroundColor: this.store.useImmersiveGlass()
+                ? (this.store.isDark() ? '#F0101522' : '#F4F2F4F8')
+                : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg),
               blurStyle: sheetBlur(this.store.useImmersiveGlass()),
               onDisappear: () => {
                 this.editorVisible = false;
@@ -1016,7 +1118,9 @@ struct Index {
             onNavigate: () => {
               this.drawerOpen = false;
               this.syncTabIndexFromStore();
-            }
+            },
+            onOpenPortal: () => this.portalWebOpen = true,
+            onTutorial: () => this.onboardingVisible = true
           })
             .width(290)
           Blank()
@@ -1108,23 +1212,34 @@ struct Index {
       PanGesture({ direction: PanDirection.Horizontal, distance: 20 })
         .onActionStart((event: GestureEvent) => {
           this.gestureStartedWithDrawer = this.drawerOpen;
-          this.gestureStartX = event.fingerList.length > 0 ? event.fingerList[0].globalX : -1;
+          this.gestureSuppressed = (Date.now() - this.drawerSuppressAt) < 400;
+          this.gestureStartX = event.fingerList.length > 0
+            ? event.fingerList[0].globalX - event.offsetX
+            : -1;
+        })
+        .onActionCancel(() => {
+          this.gestureStartedWithDrawer = false;
+          this.gestureSuppressed = false;
+          this.gestureStartX = -1;
         })
         .onActionEnd((event: GestureEvent) => {
           const startedWithDrawer = this.gestureStartedWithDrawer;
+          const suppressed = this.gestureSuppressed || (Date.now() - this.drawerSuppressAt) < 400;
           const startX = this.gestureStartX;
           this.gestureStartedWithDrawer = false;
+          this.gestureSuppressed = false;
           this.gestureStartX = -1;
-          if (this.isWide || !this.store.initialized || this.drawerOpen || startedWithDrawer ||
-            this.store.settingsOpen || this.store.selectedNav === 'timetable' ||
-            this.store.selectedNav === 'exams' || this.store.selectedNav === 'utility' ||
-            this.editorVisible || this.scheduleEditorVisible || this.jwImportVisible ||
+          if (suppressed || this.isWide || !this.store.initialized || this.drawerOpen || startedWithDrawer ||
+            this.store.settingsOpen || this.store.isGlobalSearchMode() || this.store.selectedNav === 'timetable' ||
+            this.store.selectedNav === 'ppt' || this.store.selectedNav === 'exams' ||
+            this.store.selectedNav === 'utility' ||
+            this.editorVisible || this.scheduleEditorVisible || this.jwImportVisible || this.portalWebOpen ||
             this.scheduleTextImportVisible || this.periodsEditorVisible || this.onboardingVisible ||
             this.loginSource.length > 0 || this.store.selectedItem !== null || this.store.selectedCourse !== null) {
             return;
           }
-          if ((startX < 0 || startX > 18) && event.offsetX > 55 &&
-            Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.2) {
+          if (startX > 18 && startX <= 56 && event.offsetX > 60 &&
+            Math.abs(event.offsetX) > Math.abs(event.offsetY) * 1.5) {
             this.drawerOpen = true;
           }
         })

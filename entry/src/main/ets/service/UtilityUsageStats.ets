@@ -1,4 +1,10 @@
-import { ElectricityUsageSnapshot, WaterBill } from '../model/Utility';
+import {
+  ElectricityDailyRecord,
+  ElectricityRoom,
+  ElectricityUsageSnapshot,
+  WaterBill
+} from '../model/Utility';
+import { WaterService } from './WaterService';
 
 export const MAX_BAR_HEIGHT: number = 112;
 export const MIN_POSITIVE_BAR_HEIGHT: number = 10;
@@ -97,8 +103,32 @@ export function formatUsageNumber(value: number | null): string {
 export function dailyElectricityUsageForDate(
   history: ElectricityUsageSnapshot[],
   roomVerify: string,
-  targetDate: Date
+  targetDate: Date,
+  dailyRecords: ElectricityDailyRecord[] = [],
+  rooms: ElectricityRoom[] = [],
+  syncedAt: number = 0
 ): number | null {
+  const targetKey = formatDayKey(targetDate);
+  for (const record of dailyRecords) {
+    if (record.roomVerify === roomVerify && record.date === targetKey &&
+      Number.isFinite(record.dayUse) && record.dayUse >= 0) {
+      return record.dayUse;
+    }
+  }
+
+  if (syncedAt > 0 && formatDayKey(new Date(syncedAt)) === targetKey) {
+    const yesterday = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate() - 1);
+    const yesterdayKey = formatDayKey(yesterday);
+    const yesterdayRec = dailyRecords.find((record: ElectricityDailyRecord): boolean =>
+      record.roomVerify === roomVerify && record.date === yesterdayKey &&
+      Number.isFinite(record.sumUse) && record.sumUse > 0);
+    const room = rooms.find((item: ElectricityRoom): boolean => item.roomVerify === roomVerify);
+    if (yesterdayRec !== undefined && room !== undefined &&
+      Number.isFinite(room.use) && room.use >= yesterdayRec.sumUse) {
+      return Math.round(Math.max(0, room.use - yesterdayRec.sumUse) * 100) / 100;
+    }
+  }
+
   const rawSnapshots = history
     .filter((item: ElectricityUsageSnapshot): boolean =>
       item.roomVerify === roomVerify && item.recordedAt > 0 && Number.isFinite(item.use))
@@ -171,7 +201,10 @@ export function monthlyElectricityUsage(
   roomVerify: string,
   year: number,
   month: number,
-  today: Date
+  today: Date,
+  dailyRecords: ElectricityDailyRecord[] = [],
+  rooms: ElectricityRoom[] = [],
+  syncedAt: number = 0
 ): number | null {
   const todayYear = today.getFullYear();
   const todayMonth = today.getMonth() + 1;
@@ -187,7 +220,8 @@ export function monthlyElectricityUsage(
   let total = 0;
   let found = false;
   for (let day = 1; day <= lastDay; day++) {
-    const daily = dailyElectricityUsageForDate(history, roomVerify, new Date(year, month - 1, day));
+    const daily = dailyElectricityUsageForDate(
+      history, roomVerify, new Date(year, month - 1, day), dailyRecords, rooms, syncedAt);
     if (daily !== null) {
       total += daily;
       found = true;
@@ -240,21 +274,25 @@ export function monthlyWaterUsage(
     return null;
   }
 
-  const daysInMonth = new Date(year, month, 0).getDate();
-  const lastDay = year === todayYear && month === todayMonth
-    ? Math.min(daysInMonth, today.getDate())
-    : daysInMonth;
-
+  const targetMonth = formatMonthKey(year, month);
+  const combined = latest.concat(history);
+  const seen: Set<string> = new Set<string>();
   let total = 0;
   let found = false;
-  for (let day = 1; day <= lastDay; day++) {
-    const daily = dailyWaterUsageForDate(latest, history, new Date(year, month - 1, day));
-    if (daily !== null) {
-      total += daily;
-      found = true;
-    }
+
+  for (const bill of combined) {
+    const billKey = `${bill.sequence}|${bill.waterType}|${bill.startDate}|${bill.endDate}`;
+    if (seen.has(billKey)) continue;
+    seen.add(billKey);
+
+    if (!Number.isFinite(bill.usage)) continue;
+    const billDate = WaterService.normalizeDate(bill.endDate) || WaterService.normalizeDate(bill.startDate);
+    if (billDate.length < 7 || billDate.substring(0, 7) !== targetMonth) continue;
+
+    total += bill.usage;
+    found = true;
   }
-  return found ? total : null;
+  return found ? WaterService.round2(total) : null;
 }
 
 function finalizeSeries(
@@ -298,7 +336,7 @@ function finalizeSeries(
     } else {
       if (v !== null && Number.isFinite(v)) {
         point.tipText = isMonthly
-          ? `${point.fullLabel} · 用水 ${formatUsageNumber(v)} m³（月累计估算）`
+          ? `${point.fullLabel} · 用水 ${formatUsageNumber(v)} m³`
           : `${point.fullLabel} · 用水 ${formatUsageNumber(v)} m³（账期日均估算）`;
       } else {
         point.tipText = isMonthly
@@ -337,7 +375,10 @@ function finalizeSeries(
 export function buildElectricityDailySeries(
   history: ElectricityUsageSnapshot[],
   roomVerify: string,
-  now: number
+  now: number,
+  dailyRecords: ElectricityDailyRecord[] = [],
+  rooms: ElectricityRoom[] = [],
+  syncedAt: number = 0
 ): UtilityChartSeries {
   const today = new Date(now);
   const points: UtilityUsagePoint[] = [];
@@ -348,7 +389,7 @@ export function buildElectricityDailySeries(
     point.key = formatDayKey(date);
     point.label = `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
     point.fullLabel = point.key;
-    point.value = dailyElectricityUsageForDate(history, roomVerify, date);
+    point.value = dailyElectricityUsageForDate(history, roomVerify, date, dailyRecords, rooms, syncedAt);
     points.push(point);
   }
 
@@ -358,7 +399,10 @@ export function buildElectricityDailySeries(
 export function buildElectricityMonthlySeries(
   history: ElectricityUsageSnapshot[],
   roomVerify: string,
-  now: number
+  now: number,
+  dailyRecords: ElectricityDailyRecord[] = [],
+  rooms: ElectricityRoom[] = [],
+  syncedAt: number = 0
 ): UtilityChartSeries {
   const today = new Date(now);
   const points: UtilityUsagePoint[] = [];
@@ -371,7 +415,7 @@ export function buildElectricityMonthlySeries(
     point.key = formatMonthKey(year, month);
     point.label = `${month}月`;
     point.fullLabel = `${year}年${pad2(month)}月`;
-    point.value = monthlyElectricityUsage(history, roomVerify, year, month, today);
+    point.value = monthlyElectricityUsage(history, roomVerify, year, month, today, dailyRecords, rooms, syncedAt);
     points.push(point);
   }
 

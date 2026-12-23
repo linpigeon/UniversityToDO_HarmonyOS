@@ -15,6 +15,10 @@ class WidgetPayload {
   tab: string = 'myday';
   dark: boolean = false;
   dimension: number = 3;
+  dateLabel: string = '';
+  weekLabel: string = '';
+  totalCount: number = 0;
+  overdueCount: number = 0;
 }
 
 export default class UniversityFormAbility extends FormExtensionAbility {
@@ -94,21 +98,36 @@ export default class UniversityFormAbility extends FormExtensionAbility {
     const payload = new WidgetPayload();
     payload.tab = this.getTab(formId);
     payload.dimension = dimension;
+    payload.dateLabel = WidgetData.dateLabel();
     const resolvedName = formName !== undefined && formName.length > 0 ? formName : this.getFormName(formId);
     try {
       const database = WidgetData.open(this.context);
-      if (resolvedName === COURSE_WIDGET_NAME) {
-        payload.sessions = WidgetData.upcoming(database);
-      } else if (resolvedName === TODO_WIDGET_NAME) {
-        payload.items = WidgetData.todoRows(database, payload.tab);
-      } else {
-        payload.items = WidgetData.todoRows(database, payload.tab);
-        payload.sessions = WidgetData.upcoming(database);
-      }
       const theme = database.loadSettings().themeModeIndex;
       payload.dark = theme === 1 || (theme === 2 &&
         this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK);
+      payload.dateLabel = WidgetData.dateLabel();
+      payload.weekLabel = WidgetData.weekLabel(database);
+      if (resolvedName === COURSE_WIDGET_NAME) {
+        const sessions = WidgetData.upcoming(database, payload.dark);
+        payload.sessions = sessions;
+        payload.totalCount = sessions.length;
+      } else if (resolvedName === TODO_WIDGET_NAME) {
+        const summary = WidgetData.todoSummary(database, payload.tab, payload.dark);
+        payload.items = summary.rows;
+        payload.totalCount = summary.totalCount;
+        payload.overdueCount = summary.overdueCount;
+      } else {
+        const sessions = WidgetData.upcoming(database, payload.dark);
+        const summary = WidgetData.todoSummary(database, payload.tab, payload.dark);
+        payload.sessions = sessions;
+        payload.items = summary.rows;
+        payload.totalCount = summary.totalCount;
+        payload.overdueCount = summary.overdueCount;
+      }
     } catch {
+      payload.weekLabel = '';
+      payload.totalCount = 0;
+      payload.overdueCount = 0;
       hilog.error(0x0000, 'UniversityWidget', 'Failed to load widget payload');
     }
     return payload;

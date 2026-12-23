@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { collectReminders, chinaTimestamp, dateKey } = require('../src/reminders.cjs');
+const { collectReminders, buildCourseLiveViewPush, chinaTimestamp, dateKey } = require('../src/reminders.cjs');
 
 const MINUTE = 60000;
 
@@ -236,4 +236,59 @@ test('跨午夜 23:55 在次日 00:05 仍能在补发窗口内触发课程与逾
   const reminders = collectReminders(device, afterMidnight);
   assert.ok(reminders.some((item) => item.id === 'class:c1:2026-11-25:end'));
   assert.ok(reminders.some((item) => item.id === 'overdue:2026-11-25'));
+});
+
+test('buildCourseLiveViewPush 生成三态 LiveViewPayload 并在关闭时返回 null', () => {
+  const schedule = makeSchedule([
+    makeCourse({ id: 'c1', name: '信号与系统', teacher: '邱杨', location: '六教 M206', startTime: '08:00', endTime: '09:40' }),
+    makeCourse({ id: 'c2', name: '高等数学', location: '一教 101', startPeriod: 4, endPeriod: 4, startTime: '10:10', endTime: '11:50' })
+  ], [
+    { period: 3, startTime: '08:00', endTime: '09:40' },
+    { period: 4, startTime: '10:10', endTime: '11:50' }
+  ]);
+
+  const disabled = makeDevice({
+    reminders: { ...makeDevice().reminders, courseLiveViewEnabled: false },
+    schedule
+  });
+  assert.equal(buildCourseLiveViewPush(disabled, chinaTimestamp(2026, 11, 25, 8, 20)), null);
+
+  const upcomingDevice = makeDevice({ schedule });
+  const upcoming = buildCourseLiveViewPush(upcomingDevice, chinaTimestamp(2026, 11, 25, 7, 45));
+  assert.ok(upcoming);
+  assert.equal(upcoming.phase, 'upcoming');
+  assert.equal(upcoming.payload.activityId, 20261125);
+  assert.equal(upcoming.payload.event, 'SCHEDULE');
+  assert.equal(upcoming.payload.operation, 0);
+  assert.equal(upcoming.payload.activityData.notificationData.title, '信号与系统');
+  assert.equal(upcoming.payload.activityData.notificationData.extensionData.text, '即将上课');
+  assert.equal(upcoming.payload.activityData.notificationData.layoutData.layoutType, 5);
+  assert.equal(upcoming.payload.activityData.notificationData.layoutData.additionalText, '邱杨 · 六教 M206');
+  assert.equal(upcoming.payload.activityData.capsuleData.backgroundColor, '#FF0A59F7');
+
+  const currentDevice = makeDevice({
+    schedule,
+    liveViewState: { lastStateKey: upcoming.stateKey, lastVersion: upcoming.payload.version }
+  });
+  const current = buildCourseLiveViewPush(currentDevice, chinaTimestamp(2026, 11, 25, 8, 20));
+  assert.ok(current);
+  assert.equal(current.phase, 'current');
+  assert.equal(current.payload.operation, 1);
+  assert.equal(current.payload.activityData.notificationData.extensionData.text, '08:00-09:40');
+  assert.equal(current.payload.activityData.notificationData.layoutData.lineType, 2);
+  assert.equal(current.payload.activityData.notificationData.layoutData.indicatorType, 0);
+  assert.equal(current.payload.activityData.notificationData.layoutData.indicatorIcon, undefined);
+  assert.deepEqual(current.payload.activityData.notificationData.layoutData.nodeIcons, ['course_node_empty.png', 'course_node_empty.png']);
+  assert.equal(current.payload.activityData.capsuleData.backgroundColor, '#FF0B8A5E');
+  assert.equal(current.payload.activityData.externalData.backgroundColor, '#EEF8F4');
+
+  const after = buildCourseLiveViewPush(currentDevice, chinaTimestamp(2026, 11, 25, 9, 45));
+  assert.ok(after);
+  assert.equal(after.phase, 'after');
+  assert.equal(after.payload.operation, 2);
+  assert.equal(after.payload.activityData.notificationData.title, '已下课 · 信号与系统');
+  assert.equal(after.payload.activityData.notificationData.extensionData.text, '下节 10:10');
+  assert.equal(after.payload.activityData.notificationData.layoutData.indicatorType, 0);
+  assert.equal(after.payload.activityData.notificationData.layoutData.indicatorIcon, undefined);
+  assert.deepEqual(after.payload.activityData.notificationData.layoutData.nodeIcons, ['course_node_empty.png', 'course_node_empty.png']);
 });

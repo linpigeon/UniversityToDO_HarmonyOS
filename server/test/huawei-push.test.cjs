@@ -225,3 +225,46 @@ test('Push Kit 429/503 退避重试成功，80300007 无效 Token 立即短路�
   assert.deepEqual(invalid.failedIds, ['i1', 'i2', 'i3']);
   assert.match(invalid.error, /80300007/);
 });
+
+test('Push Kit V3 sendLiveView 使用 push-type 7 并支持重试与无效 Token 识别', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const captured = [];
+  let attempt = 0;
+  const client = new HuaweiPushClient({
+    key_id: 'kid', sub_account: 'iss', project_id: 'project', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' })
+  }, {
+    endpoint: 'https://push.example',
+    maxRetries: 1,
+    retryDelaysMs: [5],
+    sleep: async () => {},
+    fetch: async (url, options) => {
+      attempt++;
+      captured.push({ url, options });
+      if (attempt === 1) {
+        return { ok: false, status: 503, text: async () => JSON.stringify({ code: '503', msg: 'busy' }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({ code: '80000000' }) };
+    }
+  });
+
+  const payload = {
+    activityId: 20261125,
+    event: 'SCHEDULE',
+    operation: 0,
+    version: 1764000000,
+    activityData: { notificationData: { title: '信号与系统' } }
+  };
+  await client.sendLiveView('live-token', payload);
+  assert.equal(captured.length, 2);
+  assert.equal(captured[1].url, 'https://push.example/v3/project/messages:send');
+  assert.equal(captured[1].options.headers['push-type'], '7');
+  const body = JSON.parse(captured[1].options.body);
+  assert.deepEqual(body.payload, payload);
+  assert.deepEqual(body.target.token, ['live-token']);
+
+  client.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ code: '80300008', msg: 'expired' }) });
+  await assert.rejects(
+    () => client.sendLiveView('bad-token', payload),
+    (err) => err && err.invalidToken === true && err.pushCode === '80300008'
+  );
+});

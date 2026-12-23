@@ -1,6 +1,11 @@
 require('../tools/test-runtime.cjs');
 const assert = require('assert');
-const { ElectricityUsageSnapshot, WaterBill } = require('../entry/src/main/ets/model/Utility.ets');
+const {
+  ElectricityDailyRecord,
+  ElectricityRoom,
+  ElectricityUsageSnapshot,
+  WaterBill
+} = require('../entry/src/main/ets/model/Utility.ets');
 const {
   MAX_BAR_HEIGHT,
   MIN_POSITIVE_BAR_HEIGHT,
@@ -166,5 +171,52 @@ assert.strictEqual(emptyElecDaily.summary, '暂无足够读数差值');
 const emptyWaterMonthly = buildWaterMonthlySeries([], [], nowDec6);
 assert.strictEqual(emptyWaterMonthly.hasAnyData, false);
 assert.strictEqual(emptyWaterMonthly.summary, '暂无月度水费账单记录');
+
+// 10. 电费 3 级日用电优先级（官方 dailyRecords > 今日实时 room.use - yesterday.sumUse > 快照）
+const recDec5 = new ElectricityDailyRecord();
+recDec5.roomVerify = 'r1';
+recDec5.date = '2026-12-05';
+recDec5.dayUse = 4.25;
+recDec5.sumUse = 115.25;
+
+const recDec4 = new ElectricityDailyRecord();
+recDec4.roomVerify = 'r1';
+recDec4.date = '2026-12-04';
+recDec4.dayUse = 3.1;
+recDec4.sumUse = 111;
+
+const roomLive = new ElectricityRoom();
+roomLive.roomVerify = 'r1';
+roomLive.use = 118.6;
+
+// 10a: 12-04 同时存在快照(5度)和官方日报(3.1度) -> 优先官方日报 3.1
+assert.strictEqual(
+  dailyElectricityUsageForDate(elecSeriesHistory, 'r1', new Date(2026, 11, 4), [recDec4, recDec5], [roomLive], nowDec6),
+  3.1
+);
+// 10b: 12-06 无当日日报，但昨日(12-05) sumUse=115.25 且今日已同步(nowDec6) room.use=118.6 -> 3.35
+assert.strictEqual(
+  dailyElectricityUsageForDate(elecSeriesHistory, 'r1', new Date(2026, 11, 6), [recDec4, recDec5], [roomLive], nowDec6),
+  3.35
+);
+// 10c: 12-02 无日报且非今日 -> 回落快照差值 3
+assert.strictEqual(
+  dailyElectricityUsageForDate(elecSeriesHistory, 'r1', new Date(2026, 11, 2), [recDec4, recDec5], [roomLive], nowDec6),
+  3
+);
+// 10d: 月累计复用官方日报 + 今日实时 + 12月无其他快照 -> 3.1 + 3.35 + 4.25 + 3(12-02) + 3(12-03) = 16.7
+const decMonthlyWithOfficial = monthlyElectricityUsage(
+  elecSeriesHistory, 'r1', 2026, 12, new Date(nowDec6), [recDec4, recDec5], [roomLive], nowDec6
+);
+assert(Math.abs(decMonthlyWithOfficial - 16.7) < 0.0001);
+
+// 11. 水费按归属月份直接汇总，跨月账单不再按天摊分
+const crossMonthWater = waterBill(88, '冷水', '2026-10-28', '2026-11-05', 12, 33);
+assert.strictEqual(monthlyWaterUsage([], [crossMonthWater], 2026, 10, new Date(nowDec6)), null);
+assert.strictEqual(monthlyWaterUsage([], [crossMonthWater], 2026, 11, new Date(nowDec6)), 12);
+const crossMonthSeries = buildWaterMonthlySeries([], [crossMonthWater], nowDec6);
+assert.strictEqual(crossMonthSeries.points[3].value, null);
+assert.strictEqual(crossMonthSeries.points[4].value, 12);
+assert.strictEqual(crossMonthSeries.points[4].tipText, '2026年11月 · 用水 12 m³');
 
 console.log('水电用量日/月统计、柱高钳位、去重与边界测试通过');

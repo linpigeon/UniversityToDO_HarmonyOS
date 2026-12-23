@@ -3,6 +3,7 @@ import {
   decodeOriginCookies,
   encodeOriginCookies,
   extractOrigin,
+  mergeOriginCookies,
   normalizeCookiePairs
 } from './CookieJar';
 
@@ -31,6 +32,7 @@ export class WebSessionService {
     }
     const bucketed = decodeOriginCookies(cookie);
     if (bucketed !== null) {
+      const restoredOrigins: Record<string, boolean> = {};
       for (const url of urls) {
         const origin = extractOrigin(url);
         const domainCookie = origin.length > 0 ? (bucketed[origin] ?? '') : '';
@@ -38,6 +40,16 @@ export class WebSessionService {
           continue;
         }
         WebSessionService.applyCookieToUrl(url, domainCookie);
+        restoredOrigins[origin] = true;
+      }
+      for (const origin of Object.keys(bucketed)) {
+        if (restoredOrigins[origin] === true || !origin.startsWith('https://')) {
+          continue;
+        }
+        const domainCookie = bucketed[origin] ?? '';
+        if (domainCookie.length > 0) {
+          WebSessionService.applyCookieToUrl(`${origin}/`, domainCookie);
+        }
       }
       return;
     }
@@ -46,7 +58,7 @@ export class WebSessionService {
     }
   }
 
-  static capture(urls: string[]): string {
+  private static fetchBuckets(urls: string[]): Record<string, string> {
     const buckets: Record<string, string> = {};
     for (const url of urls) {
       const origin = extractOrigin(url) || url.trim();
@@ -64,7 +76,28 @@ export class WebSessionService {
       } catch (_) {
       }
     }
-    return encodeOriginCookies(buckets);
+    return buckets;
+  }
+
+  static capture(urls: string[]): string {
+    return encodeOriginCookies(WebSessionService.fetchBuckets(urls));
+  }
+
+  static captureIncremental(
+    urls: string[],
+    existingStored: string,
+    currentUrl: string,
+    skipPredicate?: (url: string) => boolean,
+    legacyDefaultOrigin: string = ''
+  ): string {
+    if (skipPredicate !== undefined && currentUrl.trim().length > 0 && skipPredicate(currentUrl)) {
+      return '';
+    }
+    const incoming = WebSessionService.fetchBuckets(urls);
+    if (Object.keys(incoming).length === 0) {
+      return '';
+    }
+    return mergeOriginCookies(existingStored, incoming, legacyDefaultOrigin);
   }
 
   static clear(urls: string[]): void {

@@ -5,6 +5,7 @@ import { pushTokenHub } from '../service/PushTokenHub';
 import { WidgetNavigation } from '../service/WidgetNavigation';
 import { watchSyncService } from '../service/WatchSyncService';
 import { applySystemBars, notifyColorModeChanged } from '../service/SystemBars';
+import { notifyForeground } from '../service/AppLifecycle';
 
 export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
@@ -43,6 +44,10 @@ export default class EntryAbility extends UIAbility {
     if (target.length > 0) {
       WidgetNavigation.open(target);
     }
+  }
+
+  onForeground(): void {
+    notifyForeground();
   }
 
   onConfigurationUpdate(newConfig: Configuration): void {

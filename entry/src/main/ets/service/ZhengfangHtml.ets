@@ -74,7 +74,7 @@ export function extractListViewBlocks(html: string): ListViewBlock[] {
   if (html.length === 0) {
     return result;
   }
-  const tbodyRe = /<tbody\b[^>]*id="xq_([1-7])"[^>]*>([\s\S]*?)<\/tbody>/gi;
+  const tbodyRe = /<tbody\b[^>]*id\s*=\s*["']xq_([1-7])["'][^>]*>([\s\S]*?)<\/tbody>/gi;
   let tbody: RegExpExecArray | null = tbodyRe.exec(html);
   while (tbody !== null) {
     const weekday = Number(tbody[1]);
@@ -85,11 +85,11 @@ export function extractListViewBlocks(html: string): ListViewBlock[] {
     while (row !== null) {
       const rowHtml = row[1];
       let periodText = '';
-      const byId = /id="jc_\d+-(\d+-\d+)"/.exec(rowHtml);
+      const byId = /id\s*=\s*["']jc_\d+-(\d+-\d+)["']/.exec(rowHtml);
       if (byId !== null) {
         periodText = byId[1].trim();
       } else {
-        const byFestival = /class="festival"[^>]*>([^<]+)</.exec(rowHtml);
+        const byFestival = /class\s*=\s*["']festival["'][^>]*>([^<]+)</.exec(rowHtml);
         if (byFestival !== null) {
           periodText = byFestival[1].trim();
         }
@@ -98,17 +98,17 @@ export function extractListViewBlocks(html: string): ListViewBlock[] {
         lastPeriod = periodText;
       }
       if (lastPeriod.length > 0) {
-        const conRe = /<div\b[^>]*class="[^"]*timetable_con[^"]*"[^>]*>([\s\S]*?)<\/div>/gi;
+        const conRe = /<div\b[^>]*class\s*=\s*["'][^"']*timetable_con[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
         let cell: RegExpExecArray | null = conRe.exec(rowHtml);
         while (cell !== null) {
           const cellHtml = cell[1];
           const weekText = pickListField(cellHtml, '周数');
           if (weekText.length > 0) {
-            const titleMatch = /class="title"[^>]*>([\s\S]*?)<\/span>/i.exec(cellHtml);
+            const titleMatch = /<(span|u)\b[^>]*\bclass\s*=\s*["'][^"']*\btitle1?\b[^"']*["'][^>]*>([\s\S]*?)<\/\1>/i.exec(cellHtml);
             const block = new ListViewBlock();
             block.weekday = weekday;
             block.periodText = lastPeriod;
-            block.name = titleMatch !== null ? stripTags(titleMatch[1]).trim() : '';
+            block.name = titleMatch !== null ? stripTags(titleMatch[2]).trim() : '';
             block.weekText = weekText;
             block.teacherText = pickListField(cellHtml, '教师');
             block.locationText = pickListField(cellHtml, '上课地点');

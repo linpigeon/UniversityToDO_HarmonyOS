@@ -119,14 +119,14 @@ $HDC = "D:\DevEco Studio\sdk\default\openharmony\toolchains\hdc.exe"
 
 ## 4. 自动化测试
 
-### 4.1 手机端与公共逻辑单测（29 个测试文件）
+### 4.1 手机端与公共逻辑单测（30 个测试文件）
 
 ```powershell
 $env:DEVECO_STUDIO_HOME = 'D:\DevEco Studio'
 node tools/run-tests.cjs
 ```
 
-测试套件涵盖课表解析、数据模型与 RDB 迁移、五平台登录/同步逻辑、备份事务、手表分片协议、**682 组 WCAG 2.1 对比度合规校验**，以及**课程实况窗时间线与生命周期测试**（`tests/course-live-view.test.cjs`）。
+测试套件涵盖课表解析、数据模型与 RDB 迁移、五平台登录/同步逻辑、备份事务、手表分片协议、**682 组 WCAG 2.1 对比度合规校验**、**跨端事项云同步协议与冲突保护测试**（`tests/cloud-sync.test.cjs`），以及**课程实况窗时间线与生命周期测试**（`tests/course-live-view.test.cjs`）。
 
 ### 4.2 云推送服务端单测（58 项测试）
 
@@ -142,6 +142,6 @@ node --test server/test/*.test.cjs
 
 1. **普通构建与签名成功**：执行非热更新 `assembleHap`，日志包含 `CompileArkTS`、`PackageHap` 与 `SignHap` 且 `BUILD SUCCESSFUL`。
 2. **卡片产物与约束合规**：确认 `entry-default-signed.hap` 内包含 `ets/widgets.abc` 与双卡片页面，且 `entry/src/main/ets` 全目录检索 `getFormRect` 与 `FormLink` 均为 `0`（详见 [桌面小组件架构与约束](widgets.md)）。
-3. **测试全绿**：手机端 29 个测试文件与服务端 58 项测试全部通过。
+3. **测试全绿**：手机端 30 个测试文件与服务端 58 项测试全部通过。
 4. **应用版本核对**：运行 `node tools/check-version.mjs` 确认版本信息一致（`1.7` / `1007000`）。
 5. **隐私与仓库卫生**：确认 `git status` 中未混入 `signing.local.json`、`signing.release.local.json`、`*.p7b`、`*.p12`、`*.cer`、`server/.env`、`server/service-account.json`、`agconnect-services.json` 或 `*.hap`。

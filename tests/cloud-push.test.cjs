@@ -9,7 +9,7 @@ Module._load = function(name, ...args) {
   if (name === '@kit.NetworkKit') {
     return {
       http: {
-        RequestMethod: { PUT: 'PUT', DELETE: 'DELETE', POST: 'POST' },
+        RequestMethod: { PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE', POST: 'POST' },
         HttpDataType: { STRING: 'STRING' },
         createHttp: () => ({
           request: async (url, options) => {
@@ -24,16 +24,24 @@ Module._load = function(name, ...args) {
   return original.call(this, name, ...args);
 };
 const {
+  CloudPushDevicePatch,
   CloudPushRegistration,
   CloudPushService,
   hasCloudPushSource,
+  normalizeCloudPushCategory,
+  normalizeCloudPushProfile,
   normalizeCloudPushUrl,
   parseCloudPushPollResult
 } = require('../entry/src/main/ets/service/CloudPushService.ets');
 
 (async () => {
   assert.strictEqual(normalizeCloudPushUrl(' https://push.example.com/ '), 'https://push.example.com');
+  assert.strictEqual(normalizeCloudPushUrl('https://push.example.com:8443/'), 'https://push.example.com:8443');
   assert.strictEqual(normalizeCloudPushUrl('http://127.0.0.1:8080/'), 'http://127.0.0.1:8080');
+  assert.strictEqual(normalizeCloudPushCategory('HUAWEI_DIRECT'), 'huawei_direct');
+  assert.strictEqual(normalizeCloudPushCategory('invalid-cat'), 'auto');
+  assert.strictEqual(normalizeCloudPushProfile(' release '), 'release');
+  assert.strictEqual(normalizeCloudPushProfile('bad profile!'), '');
   assert.strictEqual(hasCloudPushSource(false, false, ''), false);
   assert.strictEqual(hasCloudPushSource(false, false, 'student-1'), true);
   assert.strictEqual(hasCloudPushSource(false, true, ''), true);
@@ -45,6 +53,7 @@ const {
 
   const registration = new CloudPushRegistration();
   registration.pushToken = 'token';
+  registration.yktBaseUrl = 'https://pro.yuketang.cn/';
   registration.termStartDate = '2026-09-01';
   registration.sessions.ykt = 'cookie';
   registration.sessions.water = 'water-cookie';
@@ -68,19 +77,56 @@ const {
   assert.strictEqual(utility.notifyElectricityLowBalance, true);
   assert.strictEqual(utility.notifyWaterBill, false);
   const payload = JSON.parse(calls[0].options.extraData);
-  assert.strictEqual(payload.contractVersion, 2);
+  assert.strictEqual(payload.contractVersion, 3);
+  assert.strictEqual(payload.pushEnabled, true);
+  assert.strictEqual(payload.pushCategory, 'auto');
+  assert.strictEqual(payload.enableSseNotifications, true);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(payload, 'pushProfile'), false);
   assert.strictEqual(payload.termStartDate, '2026-09-01');
+  assert.strictEqual(payload.yktBaseUrl, 'https://pro.yuketang.cn');
   assert.strictEqual(payload.reminders.dueSoonMinutes, 30);
   assert.strictEqual(payload.reminders.classReminderMinutes, 10);
   assert.strictEqual(payload.todos[0].title, '测试待办');
   assert.strictEqual(payload.schedule.items[0].name, '测试课程');
   assert.deepStrictEqual(payload.localState.done, ['manual-1']);
+
+  const dottedReg = new CloudPushRegistration();
+  dottedReg.pushToken = 'token-2';
+  dottedReg.pushCategory = 'huawei_relay';
+  dottedReg.pushProfile = 'release';
+  dottedReg.pushEnabled = false;
+  dottedReg.enableSseNotifications = false;
+  await CloudPushService.register('https://push.example.com:8443', 'harmony.dev_1', 'a'.repeat(32), dottedReg);
+  const dottedCall = calls[calls.length - 1];
+  assert.strictEqual(dottedCall.url, 'https://push.example.com:8443/v1/devices/harmony.dev_1');
+  const dottedPayload = JSON.parse(dottedCall.options.extraData);
+  assert.strictEqual(dottedPayload.contractVersion, 3);
+  assert.strictEqual(dottedPayload.pushCategory, 'huawei_relay');
+  assert.strictEqual(dottedPayload.pushProfile, 'release');
+  assert.strictEqual(dottedPayload.pushEnabled, false);
+  assert.strictEqual(dottedPayload.enableSseNotifications, false);
+
+  const patch = new CloudPushDevicePatch();
+  patch.pushEnabled = false;
+  patch.pushCategory = 'sse_only';
+  patch.pushProfile = 'debug';
+  patch.enableSseNotifications = true;
+  await CloudPushService.patchDeviceSettings('https://push.example.com:8443', 'harmony.dev_1', 'a'.repeat(32), patch);
+  const patchCall = calls[calls.length - 1];
+  assert.strictEqual(patchCall.url, 'https://push.example.com:8443/v1/devices/harmony.dev_1');
+  assert.strictEqual(patchCall.options.method, 'PATCH');
+  const patchBody = JSON.parse(patchCall.options.extraData);
+  assert.strictEqual(patchBody.pushEnabled, false);
+  assert.strictEqual(patchBody.pushCategory, 'sse_only');
+  assert.strictEqual(patchBody.pushProfile, 'debug');
+  assert.strictEqual(patchBody.enableSseNotifications, true);
   const pollNormal = await CloudPushService.poll('https://push.example.com', 'device-1', 'a'.repeat(32));
   assert.strictEqual(pollNormal.skipped, false);
   assert.strictEqual(pollNormal.pushError, '');
-  assert.strictEqual(calls[1].url, 'https://push.example.com/v1/devices/device-1/poll');
-  assert.strictEqual(calls[1].options.readTimeout, 45000);
-  assert.strictEqual(calls[1].options.extraData, '{}');
+  const pollCall = calls[calls.length - 1];
+  assert.strictEqual(pollCall.url, 'https://push.example.com/v1/devices/device-1/poll');
+  assert.strictEqual(pollCall.options.readTimeout, 45000);
+  assert.strictEqual(pollCall.options.extraData, '{}');
 
   responseBody = '{"skipped":true}';
   const pollSkipped = await CloudPushService.poll('https://push.example.com', 'device-1', 'a'.repeat(32));
@@ -101,8 +147,8 @@ const {
   assert.strictEqual(parsedArray.pushError, '');
 
   await CloudPushService.remove('https://push.example.com', 'device-1', 'a'.repeat(32));
-  assert.strictEqual(calls[4].options.method, 'DELETE');
+  assert.strictEqual(calls[calls.length - 1].options.method, 'DELETE');
   responseCode = 401;
   await assert.rejects(CloudPushService.poll('https://push.example.com', 'device-1', 'a'.repeat(32)), /HTTP 401：denied/);
-  console.log('云推送地址校验、注册、轮询和删除测试通过');
+  console.log('云推送 v3 协议、地址校验、注册、PATCH 策略、轮询和删除测试通过');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

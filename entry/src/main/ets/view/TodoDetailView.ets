@@ -10,6 +10,7 @@ import {
   overdueFill,
   overduePrimary,
   starColor,
+  successFill,
   successPrimary,
   textPrimary,
   textSecondary,
@@ -19,12 +20,8 @@ import {
   cardBg,
   cardBlur,
   cardMaterial,
-  controlBg,
   glassBlurOptions,
   glassHighlightColor,
-  sheetBg,
-  sheetBlur,
-  sheetMaterial,
   softAccentGlassBg,
   subSurfaceBg
 } from './Glass';
@@ -46,7 +43,9 @@ export struct TodoDetailView {
   }
 
   private isCompleted(): boolean {
-    return this.item.status === TodoStatus.Completed || this.store.isDone(this.item);
+    return this.item.kind === TodoKind.Announcement
+      ? this.store.isDone(this.item)
+      : this.store.isEffectivelyCompleted(this.item);
   }
 
   private badgeLabel(): string {
@@ -120,28 +119,67 @@ export struct TodoDetailView {
           }
           .width(38)
           .height(38)
-          .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundColor(controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+          .borderWidth(0.75)
+          .borderColor(this.store.useImmersiveGlass()
+            ? glassHighlightColor(this.store.isDark(), true)
+            : borderHairline(this.store.isDark()))
+          .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
           .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
           .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
+          .shadow({
+            radius: 8,
+            color: this.store.isDark() ? '#24000000' : '#0E000000',
+            offsetY: 2
+          })
           .accessibilityText('返回')
           .onClick(() => this.store.selectItem(null))
         }
-        Blank()
+
         Text('事项详情')
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(textTertiary(this.store.isDark()))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(textPrimary(this.store.isDark()))
+
+        Blank()
+
+        Button({ type: ButtonType.Circle }) {
+          Text(this.store.isStarred(this.item) ? '★' : '☆')
+            .fontSize(18)
+            .fontColor(this.store.isStarred(this.item)
+              ? starColor(this.store.isDark())
+              : textSecondary(this.store.isDark()))
+        }
+        .width(38)
+        .height(38)
+        .borderWidth(0.75)
+        .borderColor(this.store.isStarred(this.item)
+          ? (this.store.isDark() ? TodoColors.warningBorderDark : TodoColors.warningBorder)
+          : (this.store.useImmersiveGlass()
+            ? glassHighlightColor(this.store.isDark(), true)
+            : borderHairline(this.store.isDark())))
+        .backgroundColor(this.store.isStarred(this.item)
+          ? (this.store.isDark() ? TodoColors.warningBackgroundDark : TodoColors.warningBackground)
+          : cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
+        .backgroundBlurStyle(
+          this.store.isStarred(this.item) ? BlurStyle.NONE : cardBlur(this.store.useImmersiveGlass()),
+          glassBlurOptions(this.store.isDark())
+        )
+        .shadow({
+          radius: 8,
+          color: this.store.isDark() ? '#24000000' : '#0E000000',
+          offsetY: 2
+        })
+        .accessibilityText(this.store.isStarred(this.item) ? '取消星标' : '添加星标')
+        .onClick(() => this.store.toggleStar(this.item))
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 12, bottom: 8 })
 
       Scroll() {
         Column({ space: 14 }) {
-          // 标题分层卡片
+          // Hero 概览卡
           Column({ space: 10 }) {
-            Row({ space: 8 }) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
               Text(this.badgeLabel())
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
@@ -149,37 +187,56 @@ export struct TodoDetailView {
                 .backgroundColor(this.badgeBg(this.store.isDark()))
                 .borderRadius(999)
                 .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                .margin({ right: 6, bottom: 4 })
 
               if (this.isCompleted()) {
-                Text(this.item.kind === TodoKind.Announcement ? '已读' : '已完成')
+                Text(this.item.kind === TodoKind.Announcement
+                  ? '已读'
+                  : (this.item.platformStatusText.trim().length > 0 ? this.item.statusText() : '已完成'))
                   .fontSize(11)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(successPrimary(this.store.isDark()))
                   .backgroundColor(this.store.isDark() ? TodoColors.successSoftDark : TodoColors.successSoft)
                   .borderRadius(999)
                   .padding({ left: 9, right: 9, top: 3, bottom: 3 })
-              } else if (this.item.kind !== TodoKind.Announcement && this.item.isOverdue(Date.now())) {
-                Text('已逾期')
+                  .margin({ right: 6, bottom: 4 })
+              } else if (this.item.kind !== TodoKind.Announcement && this.item.platformStatusText.trim().length > 0) {
+                Text(this.item.statusText())
                   .fontSize(11)
                   .fontWeight(FontWeight.Medium)
-                  .fontColor(overduePrimary(this.store.isDark()))
-                  .backgroundColor(this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                  .fontColor(this.item.status === TodoStatus.InProgress
+                    ? overduePrimary(this.store.isDark())
+                    : accentPrimary(this.store.isDark()))
+                  .backgroundColor(this.item.status === TodoStatus.InProgress
+                    ? (this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                    : softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
                   .borderRadius(999)
                   .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                  .margin({ right: 6, bottom: 4 })
               }
-              Blank()
-              Stack({ alignContent: Alignment.Center }) {
-                Text(this.store.isStarred(this.item) ? '★' : '☆')
-                  .fontSize(19)
-                  .fontColor(this.store.isStarred(this.item)
-                    ? starColor(this.store.isDark())
-                    : textTertiary(this.store.isDark()))
+
+              if (!this.isCompleted() && this.item.kind !== TodoKind.Announcement &&
+                this.item.effectiveDueAt() !== null) {
+                Row({ space: 4 }) {
+                  SymbolGlyph($r('sys.symbol.clock'))
+                    .fontSize(11)
+                    .fontColor([this.item.isOverdue(Date.now())
+                      ? overduePrimary(this.store.isDark())
+                      : accentPrimary(this.store.isDark())])
+                  Text(remainingText(this.item.effectiveDueAt(), Date.now()))
+                    .fontSize(11)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.item.isOverdue(Date.now())
+                      ? overduePrimary(this.store.isDark())
+                      : accentPrimary(this.store.isDark()))
+                }
+                .backgroundColor(this.item.isOverdue(Date.now())
+                  ? (this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                  : softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
+                .borderRadius(999)
+                .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                .margin({ right: 6, bottom: 4 })
               }
-              .width(34)
-              .height(34)
-              .borderRadius(17)
-              .accessibilityText(this.store.isStarred(this.item) ? '取消星标' : '添加星标')
-              .onClick(() => this.store.toggleStar(this.item))
             }
             .width('100%')
 
@@ -191,10 +248,16 @@ export struct TodoDetailView {
               .lineHeight(29)
 
             if (this.item.subject.length > 0 || this.item.courseName.length > 0) {
-              Text(this.item.subject || this.item.courseName)
-                .fontSize(13.5)
-                .fontColor(textSecondary(this.store.isDark()))
-                .width('100%')
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.book_pages'))
+                  .fontSize(14)
+                  .fontColor([textSecondary(this.store.isDark())])
+                Text(this.item.subject || this.item.courseName)
+                  .fontSize(13.5)
+                  .fontColor(textSecondary(this.store.isDark()))
+                  .layoutWeight(1)
+              }
+              .width('100%')
             }
           }
           .width('100%')
@@ -202,9 +265,14 @@ export struct TodoDetailView {
           .alignItems(HorizontalAlign.Start)
           .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
           .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-          .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+          .borderWidth(0.75)
           .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
           .borderRadius(TodoRadius.xl)
+          .shadow({
+            radius: 10,
+            color: this.store.isDark() ? '#24000000' : '#0E000000',
+            offsetY: 2
+          })
           .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
 
           // 属性明细卡
@@ -212,35 +280,32 @@ export struct TodoDetailView {
             if (this.item.kind !== TodoKind.Announcement) {
               this.detailRow(
                 '截止时间',
-                this.isCompleted()
-                  ? `${formatFullDateTime(this.item.effectiveDueAt())} · 已完成`
-                  : `${formatFullDateTime(this.item.effectiveDueAt())} · ${remainingText(this.item.effectiveDueAt(), Date.now())}`,
+                formatFullDateTime(this.item.effectiveDueAt()),
                 !this.isCompleted() && this.item.isOverdue(Date.now())
                   ? overduePrimary(this.store.isDark()) : ''
               )
               Divider().strokeWidth(0.5).color(borderHairline(this.store.isDark())).opacity(0.6)
-              this.detailRow('提醒时间', formatFullDateTime(this.item.remindAt))
-              Divider().strokeWidth(0.5).color(borderHairline(this.store.isDark())).opacity(0.6)
               this.detailRow(
-                '完成状态',
-                this.isCompleted() ? '已完成' : this.item.statusText(),
-                this.isCompleted() ? successPrimary(this.store.isDark()) : ''
+                '提醒时间',
+                formatFullDateTime(this.item.remindAt),
+                this.item.remindAt === null ? textTertiary(this.store.isDark()) : ''
               )
             } else {
               this.detailRow('发布时间', formatFullDateTime(this.item.publishedAt))
-              Divider().strokeWidth(0.5).color(borderHairline(this.store.isDark())).opacity(0.6)
-              this.detailRow(
-                '阅读状态',
-                this.store.isDone(this.item) ? '已读' : '未读',
-                this.store.isDone(this.item) ? successPrimary(this.store.isDark()) : ''
-              )
             }
 
-            if (this.item.progressText().length > 0) {
+            if (this.item.kind !== TodoKind.Announcement &&
+              (this.item.platformStatusText.trim().length > 0 || this.item.status !== TodoStatus.Unknown)) {
+              Divider().strokeWidth(0.5).color(borderHairline(this.store.isDark())).opacity(0.6)
+              this.detailRow('状态', this.item.statusText())
+            }
+            if (this.item.progressText().length > 0 && (!this.isCompleted() || this.item.score !== null)) {
               Divider().strokeWidth(0.5).color(borderHairline(this.store.isDark())).opacity(0.6)
               this.detailRow(
-                '作答进度',
-                `${this.item.progressText()}${this.item.score !== null ? ` · 得分 ${this.item.score}` : ''}`
+                this.isCompleted() ? '作答成绩' : '作答进度',
+                this.isCompleted()
+                  ? `得分 ${this.item.score}`
+                  : `${this.item.progressText()}${this.item.score !== null ? ` · 得分 ${this.item.score}` : ''}`
               )
             }
             if (this.item.kind === TodoKind.Custom) {
@@ -257,9 +322,14 @@ export struct TodoDetailView {
           .padding({ left: 18, right: 18, top: 6, bottom: 6 })
           .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
           .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-          .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+          .borderWidth(0.75)
           .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
           .borderRadius(TodoRadius.xl)
+          .shadow({
+            radius: 10,
+            color: this.store.isDark() ? '#24000000' : '#0E000000',
+            offsetY: 2
+          })
           .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
 
           // 备注与标签卡
@@ -307,86 +377,156 @@ export struct TodoDetailView {
             .padding(18)
             .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
             .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+            .borderWidth(0.75)
+            .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
             .borderRadius(TodoRadius.xl)
+            .shadow({
+              radius: 10,
+              color: this.store.isDark() ? '#24000000' : '#0E000000',
+              offsetY: 2
+            })
             .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
           }
 
-          // 快捷动作条
+          // 第一行：并排状态与「加入今天」双胶囊
           Row({ space: 10 }) {
-            Button(this.store.isStarred(this.item) ? '取消星标' : '添加星标', { type: ButtonType.Capsule })
-              .height(40)
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.store.isStarred(this.item)
-                ? starColor(this.store.isDark())
-                : (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft))
-              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-              .backgroundColor(softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
-              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+            if (this.store.isPlatformCompleted(this.item)) {
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                    .fontSize(15)
+                    .fontColor([successPrimary(this.store.isDark())])
+                  Text('平台已完成')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(successPrimary(this.store.isDark()))
+                }
+              }
               .layoutWeight(1)
-              .onClick(() => this.store.toggleStar(this.item))
+              .height(44)
+              .backgroundColor(this.store.isDark() ? TodoColors.successSoftDark : TodoColors.successSoft)
+              .opacity(0.9)
+              .onClick(() => this.store.showToast('平台已完成'))
+            } else {
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.checkmark_circle'))
+                    .fontSize(15)
+                    .fontColor([this.isCompleted() ? textPrimary(this.store.isDark()) : Color.White])
+                  Text(this.item.kind === TodoKind.Announcement
+                    ? (this.store.isDone(this.item) ? '标为未读' : '标为已读')
+                    : (this.isCompleted() ? '恢复未完成' : '标为完成'))
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.isCompleted() ? textPrimary(this.store.isDark()) : Color.White)
+                }
+              }
+              .layoutWeight(1)
+              .height(44)
+              .borderWidth(this.isCompleted() ? 0.75 : 0)
+              .borderColor(borderHairline(this.store.isDark()))
+              .backgroundColor(this.isCompleted()
+                ? cardBg(this.store.isDark(), this.store.useImmersiveGlass())
+                : successFill(this.store.isDark()))
+              .backgroundBlurStyle(
+                this.isCompleted() ? cardBlur(this.store.useImmersiveGlass()) : BlurStyle.NONE,
+                glassBlurOptions(this.store.isDark())
+              )
+              .shadow({
+                radius: 8,
+                color: this.store.isDark() ? '#24000000' : '#12000000',
+                offsetY: 2
+              })
+              .onClick(() => {
+                const wasCompleted = this.isCompleted();
+                const isAnnouncement = this.item.kind === TodoKind.Announcement;
+                this.store.toggleDone(this.item);
+                const msg = isAnnouncement
+                  ? (wasCompleted ? '已标为未读' : '已标为已读')
+                  : (wasCompleted ? '已恢复为未完成' : '已完成事项');
+                this.store.showToast(msg, '撤销', () => {
+                  this.store.toggleDone(this.item);
+                });
+              })
+            }
 
             if (this.item.kind !== TodoKind.Announcement) {
-              Button(this.store.isInMyDay(this.item) ? '移出我的一天' : '加入我的一天', { type: ButtonType.Capsule })
-                .height(40)
-                .fontSize(13.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.store.isInMyDay(this.item)
-                  ? accentPrimary(this.store.isDark())
-                  : textPrimary(this.store.isDark()))
-                .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-                .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-                .backgroundColor(this.store.isInMyDay(this.item)
-                  ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
-                  : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-                .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-                .layoutWeight(1)
-                .onClick(() => this.store.toggleMyDay(this.item))
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: 6 }) {
+                  SymbolGlyph($r('sys.symbol.sun_max'))
+                    .fontSize(15)
+                    .fontColor([this.store.isInMyDay(this.item)
+                      ? accentPrimary(this.store.isDark())
+                      : textPrimary(this.store.isDark())])
+                  Text(this.store.isInMyDay(this.item) ? '移出今天' : '加入今天')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.store.isInMyDay(this.item)
+                      ? accentPrimary(this.store.isDark())
+                      : textPrimary(this.store.isDark()))
+                }
+              }
+              .layoutWeight(1)
+              .height(44)
+              .borderWidth(0.75)
+              .borderColor(this.store.isInMyDay(this.item)
+                ? accentPrimary(this.store.isDark())
+                : borderHairline(this.store.isDark()))
+              .backgroundColor(this.store.isInMyDay(this.item)
+                ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
+                : cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+              .shadow({
+                radius: 8,
+                color: this.store.isDark() ? '#24000000' : '#0E000000',
+                offsetY: 2
+              })
+              .onClick(() => this.store.toggleMyDay(this.item))
             }
           }
           .width('100%')
 
-          if (this.item.sourceUrl.length > 0) {
-            Button('打开来源页面', { type: ButtonType.Capsule })
-              .width('100%')
-              .height(40)
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
-              .backgroundColor(accentFill(this.store.isDark()))
-              .onClick(() => this.openSafeUrl(this.item.sourceUrl))
+          // 第二行：主 CTA / 编辑删除
+          if (this.item.kind !== TodoKind.Custom && this.item.sourceUrl.length > 0) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 6 }) {
+                Text('打开原页面')
+                  .fontSize(14.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+                SymbolGlyph($r('sys.symbol.arrow_up_right'))
+                  .fontSize(15)
+                  .fontColor([Color.White])
+              }
+            }
+            .width('100%')
+            .height(46)
+            .backgroundColor(accentFill(this.store.isDark()))
+            .shadow({
+              radius: 10,
+              color: this.store.isDark() ? '#401B5AE0' : '#33084AD4',
+              offsetY: 3
+            })
+            .onClick(() => this.openSafeUrl(this.item.sourceUrl))
           }
 
           if (this.item.kind === TodoKind.Custom) {
-            Button('编辑待办', { type: ButtonType.Capsule })
-              .width('100%')
-              .height(40)
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(textPrimary(this.store.isDark()))
-              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-              .backgroundColor(controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-              .onClick(() => this.onEdit(this.item))
-
             if (this.confirmDeleteId === this.item.id) {
               Row({ space: 10 }) {
                 Button('取消', { type: ButtonType.Capsule })
                   .layoutWeight(1)
-                  .height(40)
+                  .height(44)
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(textPrimary(this.store.isDark()))
-                  .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-                  .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+                  .borderWidth(0.75)
+                  .borderColor(borderHairline(this.store.isDark()))
                   .backgroundColor(subSurfaceBg(this.store.isDark(), this.store.useImmersiveGlass()))
                   .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
                   .onClick(() => { this.confirmDeleteId = ''; })
                 Button('确认删除', { type: ButtonType.Capsule })
                   .layoutWeight(1)
-                  .height(40)
+                  .height(44)
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Color.White)
@@ -400,14 +540,41 @@ export struct TodoDetailView {
               }
               .width('100%')
             } else {
-              Button('删除待办', { type: ButtonType.Capsule })
-                .width('100%')
-                .height(40)
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(overduePrimary(this.store.isDark()))
-                .backgroundColor(this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
-                .onClick(() => { this.confirmDeleteId = this.item.id; })
+              Row({ space: 10 }) {
+                Button({ type: ButtonType.Capsule }) {
+                  Row({ space: 6 }) {
+                    SymbolGlyph($r('sys.symbol.square_and_pencil'))
+                      .fontSize(15)
+                      .fontColor([textPrimary(this.store.isDark())])
+                    Text('编辑待办')
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(textPrimary(this.store.isDark()))
+                  }
+                }
+                .layoutWeight(1)
+                .height(44)
+                .borderWidth(0.75)
+                .borderColor(borderHairline(this.store.isDark()))
+                .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
+                .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+                .shadow({
+                  radius: 8,
+                  color: this.store.isDark() ? '#24000000' : '#0E000000',
+                  offsetY: 2
+                })
+                .onClick(() => this.onEdit(this.item))
+
+                Button('删除待办', { type: ButtonType.Capsule })
+                  .layoutWeight(1)
+                  .height(44)
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(overduePrimary(this.store.isDark()))
+                  .backgroundColor(this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                  .onClick(() => { this.confirmDeleteId = this.item.id; })
+              }
+              .width('100%')
             }
           }
         }
@@ -420,13 +587,6 @@ export struct TodoDetailView {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(!this.showBack
-      ? Color.Transparent
-      : (this.store.useImmersiveGlass()
-        ? sheetBg(this.store.isDark(), true)
-        : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg)))
-    .backgroundBlurStyle(this.showBack ? sheetBlur(this.store.useImmersiveGlass()) : BlurStyle.NONE,
-      glassBlurOptions(this.store.isDark()))
-    .systemMaterial(this.showBack ? sheetMaterial(this.store.isDark(), this.store.useImmersiveGlass()) : undefined)
+    .backgroundColor(Color.Transparent)
   }
 }

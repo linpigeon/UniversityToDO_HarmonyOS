@@ -37,6 +37,7 @@ export class TodoItem {
   remainingAtSync: number | null = null;
   publishedAt: number | null = null;
   status: TodoStatus = TodoStatus.Unknown;
+  platformStatusText: string = '';
   done: number | null = null;
   total: number | null = null;
   score: number | null = null;
@@ -60,6 +61,7 @@ export class TodoItem {
     item.remainingAtSync = value.remainingAtSync ?? null;
     item.publishedAt = value.publishedAt ?? null;
     item.status = value.status;
+    item.platformStatusText = value.platformStatusText ?? '';
     item.done = value.done ?? null;
     item.total = value.total ?? null;
     item.score = value.score ?? null;
@@ -107,7 +109,7 @@ export class TodoItem {
     if (this.kind === TodoKind.Custom) {
       return TodoSource.Manual;
     }
-    if (this.id.startsWith('hw-cx-')) {
+    if (this.id.startsWith('hw-cx-') || this.id.startsWith('ann-cx-')) {
       return TodoSource.Chaoxing;
     }
     if (this.id.startsWith('hw-pg-')) {
@@ -130,6 +132,10 @@ export class TodoItem {
   }
 
   statusText(): string {
+    const platform = this.platformStatusText.trim();
+    if (platform.length > 0) {
+      return platform;
+    }
     switch (this.status) {
       case TodoStatus.NotStarted:
         return '未开始';

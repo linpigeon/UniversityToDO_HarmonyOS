@@ -331,20 +331,6 @@ export struct TimetableView {
     this.weekPickerOpen = false;
   }
 
-  private headerDate(): Date {
-    return this.isCurrentWeek() ? new Date(this.nowTick) : this.dayDates()[0];
-  }
-
-  private headerDateText(): string {
-    const date = this.headerDate();
-    return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-  }
-
-  private headerWeekday(): string {
-    const index = (this.headerDate().getDay() + 6) % 7;
-    return WEEKDAY_LABELS[index];
-  }
-
   private periodStart(period: string): string {
     const slot = this.store.schedule.periods.find((entry: PeriodSlot) => `${entry.period}` === period);
     return slot === undefined ? '' : slot.startTime;
@@ -551,7 +537,7 @@ export struct TimetableView {
               .fontSize(16)
               .fontWeight(FontWeight.Medium)
               .fontColor(textPrimary(this.dark()))
-            Text(`当前教学周：第 ${this.actualCurrentWeek()} 周`)
+            Text(`当前第 ${this.actualCurrentWeek()} 周`)
               .fontSize(11)
               .fontColor(textTertiary(this.dark()))
           }
@@ -559,7 +545,7 @@ export struct TimetableView {
           .alignItems(HorizontalAlign.Start)
 
           Row() {
-            Button('回到本周', { type: ButtonType.Capsule })
+            Button('本周', { type: ButtonType.Capsule })
               .height(34)
               .fontSize(12)
               .fontColor(accentPrimary(this.dark()))
@@ -627,7 +613,7 @@ export struct TimetableView {
       }
       .width('92%')
       .constraintSize({ maxWidth: 400 })
-      .margin({ left: 14, right: 14, top: 62 })
+      .margin({ left: 14, right: 14, top: 52 })
       .padding(16)
       .backgroundColor(navBg(this.dark(), this.immersive()))
       .backgroundBlurStyle(navBlur(this.immersive()), glassBlurOptions(this.dark()))
@@ -652,13 +638,6 @@ export struct TimetableView {
         .onClick(() => this.importMenuOpen = false)
 
       Column({ space: 6 }) {
-        Text('导入课表')
-          .fontSize(12)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(textTertiary(this.dark()))
-          .padding({ left: 8, top: 4, bottom: 2 })
-          .width('100%')
-
         Button({ type: ButtonType.Capsule }) {
           Row({ space: 10 }) {
             SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
@@ -669,7 +648,7 @@ export struct TimetableView {
                 .fontSize(13.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('登录正方教务自动抓取')
+              Text('正方教务自动抓取')
                 .fontSize(10.5)
                 .fontColor(textTertiary(this.dark()))
             }
@@ -695,11 +674,11 @@ export struct TimetableView {
               .fontSize(16)
               .fontColor([accentPrimary(this.dark())])
             Column({ space: 2 }) {
-              Text('CSV / TSV 文本导入')
+              Text('文本导入')
                 .fontSize(13.5)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(textPrimary(this.dark()))
-              Text('粘贴表格文本批量解析')
+              Text('粘贴 CSV / TSV 批量解析')
                 .fontSize(10.5)
                 .fontColor(textTertiary(this.dark()))
             }
@@ -720,7 +699,7 @@ export struct TimetableView {
         })
       }
       .width(236)
-      .margin({ top: 58, right: 14 })
+      .margin({ top: 52, right: 14 })
       .padding(12)
       .backgroundColor(navBg(this.dark(), this.immersive()))
       .backgroundBlurStyle(navBlur(this.immersive()), glassBlurOptions(this.dark()))
@@ -804,7 +783,7 @@ export struct TimetableView {
           SymbolGlyph($r('sys.symbol.calendar_badge_clock'))
             .fontSize(14)
             .fontColor([this.dark() ? TodoColors.warningTextDark : TodoColors.warningText])
-          Text(`当前为第 ${this.store.currentWeek} 周，该课程本周不上课`)
+          Text('非本周课程')
             .fontSize(12)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.dark() ? TodoColors.warningTextDark : TodoColors.warningText)
@@ -825,12 +804,12 @@ export struct TimetableView {
         this.detailInfoRow(
           $r('sys.symbol.square_grid_2x2'),
           '上课地点',
-          item.location.length > 0 ? item.location : '未填写地点'
+          item.location.length > 0 ? item.location : '—'
         )
         this.detailInfoRow(
           $r('sys.symbol.book_pages'),
           '任课教师',
-          item.teacher.length > 0 ? item.teacher : '未填写教师'
+          item.teacher.length > 0 ? item.teacher : '—'
         )
         this.detailInfoRow(
           $r('sys.symbol.calendar_badge_clock'),
@@ -912,193 +891,185 @@ export struct TimetableView {
   build() {
     Stack() {
       Column() {
-        // 顶栏 Row 0：标题 + 可点击第N周徽标 + 右侧紧凑按钮组
-        Row({ space: 8 }) {
-          if (this.showBack) {
-            Button({ type: ButtonType.Circle }) {
-              SymbolGlyph($r('sys.symbol.chevron_left'))
-                .fontSize(17)
-                .fontColor([textPrimary(this.dark())])
-            }
-            .width(36)
-            .height(36)
-            .backgroundColor(controlBg(this.dark(), this.immersive()))
-            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-            .borderWidth(this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-            .accessibilityText('返回')
-            .accessibilityDescription('返回')
-            .onClick(() => this.onBack())
-          }
-
-          Column({ space: 2 }) {
-            Row({ space: 8 }) {
-              Text('课表')
-                .fontSize(22)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(textPrimary(this.dark()))
-
-              Button({ type: ButtonType.Capsule }) {
-                Row({ space: 4 }) {
-                  Text(`第 ${this.store.currentWeek} 周`)
-                    .fontSize(12)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(accentPrimary(this.dark()))
-                  Text('▾')
-                    .fontSize(12)
-                    .fontColor(accentPrimary(this.dark()))
-                }
+        // 单行紧凑毛玻璃顶栏
+        Row({ space: 4 }) {
+          Row({ space: 2 }) {
+            if (this.showBack) {
+              Button({ type: ButtonType.Circle }) {
+                SymbolGlyph($r('sys.symbol.chevron_left'))
+                  .fontSize(15)
+                  .fontColor([textPrimary(this.dark())])
               }
-              .height(28)
-              .padding({ left: 10, right: 9 })
-              .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+              .width(30)
+              .height(30)
+              .backgroundColor(controlBg(this.dark(), this.immersive()))
               .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
               .borderWidth(this.immersive() ? 0.75 : 0)
               .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-              .onClick(() => {
-                this.importMenuOpen = false;
-                this.weekPickerOpen = !this.weekPickerOpen;
-              })
+              .accessibilityText('返回')
+              .accessibilityDescription('返回')
+              .onClick(() => this.onBack())
             }
-            .alignItems(VerticalAlign.Center)
 
-            Text(`${this.headerDateText()} · ${this.headerWeekday()}`)
-              .fontSize(11)
-              .fontColor(textTertiary(this.dark()))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(17)
-              .fontColor([textPrimary(this.dark())])
-          }
-          .width(36)
-          .height(36)
-          .backgroundColor(controlBg(this.dark(), this.immersive()))
-          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .accessibilityText('添加课程')
-          .accessibilityDescription('添加课程')
-          .onClick(() => this.onEdit(null, 1, 0))
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
-              .fontSize(17)
-              .fontColor([accentPrimary(this.dark())])
-          }
-          .width(36)
-          .height(36)
-          .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
-          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .accessibilityText('导入课表')
-          .accessibilityDescription('导入课表')
-          .onClick(() => {
-            this.weekPickerOpen = false;
-            this.importMenuOpen = !this.importMenuOpen;
-          })
-
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph($r('sys.symbol.clock'))
-              .fontSize(17)
-              .fontColor([textPrimary(this.dark())])
-          }
-          .width(36)
-          .height(36)
-          .backgroundColor(controlBg(this.dark(), this.immersive()))
-          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .accessibilityText('节次时间表')
-          .accessibilityDescription('节次时间表')
-          .onClick(() => this.onPeriods())
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 6, bottom: 4 })
-
-        // 顶栏 Row 1：< 本周 > 切换胶囊 + 显示非本周开关
-        Row({ space: 6 }) {
-          Row({ space: 2 }) {
             Button({ type: ButtonType.Capsule }) {
               SymbolGlyph($r('sys.symbol.chevron_left'))
                 .fontSize(13)
                 .fontColor([accentPrimary(this.dark())])
             }
-            .width(30)
-            .height(28)
+            .width(22)
+            .height(30)
             .backgroundColor(Color.Transparent)
             .accessibilityText('上一周')
             .accessibilityDescription('上一周')
             .onClick(() => this.store.shiftWeek(-1))
 
-            Button(this.isCurrentWeek() ? '本周' : '回到本周', { type: ButtonType.Capsule })
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .height(28)
-              .padding({ left: 10, right: 10 })
-              .fontColor(accentPrimary(this.dark()))
-              .backgroundColor(this.isCurrentWeek() ? softAccentGlassBg(this.dark(), this.immersive()) : Color.Transparent)
-              .onClick(() => this.store.goCurrentWeek())
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 3 }) {
+                Text(`第 ${this.store.currentWeek} 周`)
+                  .fontSize(12.5)
+                  .fontWeight(600)
+                  .fontColor(accentPrimary(this.dark()))
+                Text('▾')
+                  .fontSize(11)
+                  .fontColor(accentPrimary(this.dark()))
+              }
+            }
+            .height(30)
+            .padding({ left: 9, right: 8 })
+            .backgroundColor(this.isCurrentWeek()
+              ? softAccentGlassBg(this.dark(), this.immersive())
+              : controlBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .onClick(() => {
+              this.importMenuOpen = false;
+              this.weekPickerOpen = !this.weekPickerOpen;
+            })
 
             Button({ type: ButtonType.Capsule }) {
               SymbolGlyph($r('sys.symbol.chevron_right'))
                 .fontSize(13)
                 .fontColor([accentPrimary(this.dark())])
             }
-            .width(30)
-            .height(28)
+            .width(22)
+            .height(30)
             .backgroundColor(Color.Transparent)
             .accessibilityText('下一周')
             .accessibilityDescription('下一周')
             .onClick(() => this.store.shiftWeek(1))
+
+            if (!this.isCurrentWeek()) {
+              Button('今', { type: ButtonType.Capsule })
+                .height(26)
+                .padding({ left: 7, right: 7 })
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(accentPrimary(this.dark()))
+                .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+                .accessibilityText('回到本周')
+                .accessibilityDescription('回到本周')
+                .onClick(() => this.store.goCurrentWeek())
+            }
           }
           .alignItems(VerticalAlign.Center)
 
           Blank()
 
-          Button({ type: ButtonType.Capsule }) {
-            Row({ space: 5 }) {
-              Column()
-                .width(8)
-                .height(8)
-                .borderRadius(4)
-                .backgroundColor(this.showNonCurrentWeek ? accentPrimary(this.dark()) : textTertiary(this.dark()))
-              Text('显示非本周')
-                .fontSize(11)
-                .fontWeight(this.showNonCurrentWeek ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.showNonCurrentWeek ? accentPrimary(this.dark()) : textSecondary(this.dark()))
+          Row({ space: 4 }) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 4 }) {
+                Column()
+                  .width(6)
+                  .height(6)
+                  .borderRadius(3)
+                  .backgroundColor(this.showNonCurrentWeek ? accentPrimary(this.dark()) : textTertiary(this.dark()))
+                Text('非本周')
+                  .fontSize(10.5)
+                  .fontWeight(this.showNonCurrentWeek ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.showNonCurrentWeek ? accentPrimary(this.dark()) : textSecondary(this.dark()))
+              }
             }
-          }
-          .height(28)
-          .padding({ left: 10, right: 10 })
-          .backgroundColor(this.showNonCurrentWeek
-            ? softAccentGlassBg(this.dark(), this.immersive())
-            : controlBg(this.dark(), this.immersive()))
-          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .onClick(() => this.showNonCurrentWeek = !this.showNonCurrentWeek)
+            .height(30)
+            .padding({ left: 7, right: 7 })
+            .backgroundColor(this.showNonCurrentWeek
+              ? softAccentGlassBg(this.dark(), this.immersive())
+              : controlBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('显示非本周课程')
+            .accessibilityDescription('显示非本周课程')
+            .onClick(() => this.showNonCurrentWeek = !this.showNonCurrentWeek)
 
-          Text(`${this.activePeriods().length}节`)
-            .fontSize(10.5)
-            .fontColor(textTertiary(this.dark()))
-            .padding({ left: 2, right: 2 })
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(15)
+                .fontColor([textPrimary(this.dark())])
+            }
+            .width(30)
+            .height(30)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('全站搜索')
+            .accessibilityDescription('全站搜索')
+            .onClick(() => this.store.beginGlobalSearch(''))
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(15)
+                .fontColor([textPrimary(this.dark())])
+            }
+            .width(30)
+            .height(30)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('添加课程')
+            .accessibilityDescription('添加课程')
+            .onClick(() => this.onEdit(null, 1, 0))
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
+                .fontSize(15)
+                .fontColor([accentPrimary(this.dark())])
+            }
+            .width(30)
+            .height(30)
+            .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('导入课表')
+            .accessibilityDescription('导入课表')
+            .onClick(() => {
+              this.weekPickerOpen = false;
+              this.importMenuOpen = !this.importMenuOpen;
+            })
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.clock'))
+                .fontSize(15)
+                .fontColor([textPrimary(this.dark())])
+            }
+            .width(30)
+            .height(30)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('节次时间表')
+            .accessibilityDescription('节次时间表')
+            .onClick(() => this.onPeriods())
+          }
+          .alignItems(VerticalAlign.Center)
         }
         .alignSelf(ItemAlign.Stretch)
-        .padding({ left: 8, right: 10, top: 4, bottom: 4 })
+        .padding({ left: 6, right: 8, top: 5, bottom: 5 })
         .backgroundColor(cardBg(this.dark(), this.immersive()))
         .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
         .borderWidth(this.immersive() ? 0.75 : 0)
         .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-        .borderRadius(16)
+        .borderRadius(18)
         .systemMaterial(cardMaterial(this.dark(), this.immersive()))
-        .margin({ left: 8, right: 8, bottom: 4 })
+        .margin({ left: 8, right: 8, top: 4, bottom: 4 })
 
         if (this.store.liveViewStatus.length > 0) {
           Text(this.store.liveViewStatus)
@@ -1144,10 +1115,10 @@ export struct TimetableView {
 
         if (this.activePeriods().length === 0) {
           Column({ space: 12 }) {
-            Text('所有节次都已停用')
+            Text('节次已全部停用')
               .fontSize(13)
               .fontColor(textTertiary(this.dark()))
-            Button('打开节次时间表', { type: ButtonType.Capsule })
+            Button('节次设置', { type: ButtonType.Capsule })
               .height(38)
               .fontSize(13)
               .fontColor(accentPrimary(this.dark()))

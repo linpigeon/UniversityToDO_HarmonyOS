@@ -5,6 +5,80 @@ export class HttpResult {
   body: string = '';
 }
 
+export function sanitizeEndpointPath(url: string): string {
+  const trimmed = url.trim();
+  if (trimmed.length === 0) {
+    return '/';
+  }
+  const noHash = trimmed.split('#')[0];
+  const noQuery = noHash.split('?')[0];
+  const schemeIndex = noQuery.indexOf('://');
+  let path = noQuery;
+  if (schemeIndex >= 0) {
+    const slashIndex = noQuery.indexOf('/', schemeIndex + 3);
+    path = slashIndex >= 0 ? noQuery.substring(slashIndex) : '/';
+  }
+  return path.length > 0 ? path : '/';
+}
+
+export function sanitizeDiagnosticMessage(raw: string): string {
+  if (raw.length === 0) {
+    return '';
+  }
+  let cleaned = raw
+    .replace(/(?:sessionid|csrftoken|cookie|token|authorization|password|pwd)\s*[:=]\s*[^\s;,&]+/gi, '[redacted]')
+    .replace(/\s+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (cleaned.length > 80) {
+    cleaned = cleaned.substring(0, 80);
+  }
+  return cleaned;
+}
+
+export class AuthExpiredError extends Error {
+  httpStatus: number = 0;
+  endpointPath: string = '';
+  errcode: number = 0;
+  serverMessage: string = '';
+
+  constructor(
+    message: string = '登录态已失效，请重新登录',
+    httpStatus: number = 0,
+    endpointPath: string = '',
+    errcode: number = 0,
+    serverMessage: string = ''
+  ) {
+    super(message);
+    this.name = 'AuthExpiredError';
+    this.httpStatus = httpStatus;
+    this.endpointPath = endpointPath;
+    this.errcode = errcode;
+    this.serverMessage = serverMessage;
+  }
+
+  diagnosticDetail(): string {
+    const parts: string[] = [];
+    if (this.endpointPath.length > 0) {
+      parts.push(`endpoint=${this.endpointPath}`);
+    }
+    if (this.httpStatus > 0) {
+      parts.push(`http=${this.httpStatus}`);
+    }
+    if (this.errcode !== 0) {
+      parts.push(`errcode=${this.errcode}`);
+    }
+    if (this.serverMessage.length > 0) {
+      parts.push(`errmsg=${this.serverMessage}`);
+    }
+    return parts.length > 0 ? `detail=${parts.join(' ')}` : '';
+  }
+}
+
+export function isAuthExpiredError(error: Object): boolean {
+  return error instanceof AuthExpiredError ||
+    (error instanceof Error && error.message.indexOf('登录态') >= 0);
+}
+
 interface ApiErrorResponse {
   errcode?: number;
   error_code?: number;
@@ -40,19 +114,47 @@ export class NetworkClient {
     return NetworkClient.request(url, http.RequestMethod.POST, cookie, referer, body, headers);
   }
 
-  private static checkApiError(result: string): void {
-    let response: ApiErrorResponse;
+  private static isAuthExpiredText(result: string): boolean {
+    return result.indexOf('Cookie has no sessionid') >= 0 ||
+      result.toLowerCase().indexOf('session not exists') >= 0;
+  }
+
+  private static parseApiErrorResponse(result: string): ApiErrorResponse | null {
     try {
-      response = JSON.parse(result) as ApiErrorResponse;
-    } catch (error) {
+      return JSON.parse(result) as ApiErrorResponse;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  private static checkApiError(result: string, url: string, httpStatus: number): void {
+    const response = NetworkClient.parseApiErrorResponse(result);
+    if (response === null) {
+      if (httpStatus === 401 || NetworkClient.isAuthExpiredText(result)) {
+        throw new AuthExpiredError(
+          '登录态已失效，请重新登录',
+          httpStatus,
+          sanitizeEndpointPath(url),
+          0,
+          sanitizeDiagnosticMessage(result)
+        );
+      }
       return;
     }
     const code = response.errcode ?? response.error_code ?? response.errorcode;
-    if (code === 401002 || code === 401 || result.indexOf('Cookie has no sessionid') >= 0) {
-      throw new Error('登录态已失效，请重新登录');
+    const rawMsg = response.errmsg ?? response.errormsg ?? response.msg ?? response.detail ?? '';
+    if (httpStatus === 401 || code === 401000 || code === 401002 || code === 401 ||
+      NetworkClient.isAuthExpiredText(result)) {
+      throw new AuthExpiredError(
+        '登录态已失效，请重新登录',
+        httpStatus,
+        sanitizeEndpointPath(url),
+        code ?? 0,
+        sanitizeDiagnosticMessage(rawMsg.length > 0 ? rawMsg : result)
+      );
     }
     if (response.success === false || (code !== undefined && code !== 0)) {
-      throw new Error(response.errmsg ?? response.errormsg ?? response.msg ?? response.detail ?? `接口错误（${code}）`);
+      throw new Error(rawMsg.length > 0 ? rawMsg : `接口错误（${code}）`);
     }
   }
 
@@ -83,14 +185,23 @@ export class NetworkClient {
         connectTimeout: 30000,
         readTimeout: 45000
       });
-      const result = response.result as string;
-      if (response.responseCode === 401 || result.indexOf('Cookie has no sessionid') >= 0) {
-        throw new Error('登录态已失效，请重新登录');
+      const result = (response.result as string) ?? '';
+      if (response.responseCode === 401 || NetworkClient.isAuthExpiredText(result)) {
+        const parsed = NetworkClient.parseApiErrorResponse(result);
+        const code = parsed?.errcode ?? parsed?.error_code ?? parsed?.errorcode ?? 0;
+        const rawMsg = parsed?.errmsg ?? parsed?.errormsg ?? parsed?.msg ?? parsed?.detail ?? result;
+        throw new AuthExpiredError(
+          '登录态已失效，请重新登录',
+          response.responseCode,
+          sanitizeEndpointPath(url),
+          code,
+          sanitizeDiagnosticMessage(rawMsg)
+        );
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error(`请求失败（HTTP ${response.responseCode}）`);
       }
-      NetworkClient.checkApiError(result);
+      NetworkClient.checkApiError(result, url, response.responseCode);
       return result;
     } finally {
       client.destroy();

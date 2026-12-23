@@ -1,4 +1,4 @@
-const { collectReminders } = require('./reminders.cjs');
+const { collectReminders, buildCourseLiveViewPush } = require('./reminders.cjs');
 
 const SOURCES = ['ykt', 'chaoxing', 'pigai'];
 const SENT_TTL_MS = 45 * 86400000;
@@ -222,6 +222,8 @@ class Poller {
       addPushError(pushErrors, expiryError);
       const reminderError = await this.deliverReminders(id);
       addPushError(pushErrors, reminderError);
+      const liveViewError = await this.deliverCourseLiveView(id);
+      addPushError(pushErrors, liveViewError);
       await this.applyDeviceUpdate(id, (current) => {
         current.lastPollAt = Date.now();
         current.pushError = pushErrors.join('；');
@@ -277,6 +279,41 @@ class Poller {
     }
   }
 
+  async deliverCourseLiveView(id) {
+    if (!this.pushClient || typeof this.pushClient.sendLiveView !== 'function') return '';
+    const latest = this.store.getDevice(id);
+    if (!latest || !latest.pushToken || !latest.reminders || latest.reminders.courseLiveViewEnabled !== true) {
+      return '';
+    }
+    const now = Date.now();
+    const built = buildCourseLiveViewPush(latest, now);
+    if (!built) return '';
+    const prevKey = latest.liveViewState && latest.liveViewState.lastStateKey ? latest.liveViewState.lastStateKey : '';
+    if (prevKey === built.stateKey) return '';
+    if (this.isTokenThrottled(latest, now)) {
+      return INVALID_TOKEN_THROTTLED_MESSAGE;
+    }
+    try {
+      await this.pushClient.sendLiveView(latest.pushToken, built.payload);
+      await this.applyDeviceUpdate(id, (current) => {
+        current.liveViewState = {
+          lastStateKey: built.stateKey,
+          lastVersion: built.payload.version,
+          updatedAt: now
+        };
+      });
+      return '';
+    } catch (error) {
+      const errorMessage = safeErrorMessage(error);
+      await this.applyDeviceUpdate(id, (current) => {
+        if (error && error.invalidToken === true) {
+          current.tokenInvalidatedAt = Date.now();
+        }
+      });
+      return errorMessage;
+    }
+  }
+
   async deliverReminders(id) {
     const latest = this.store.getDevice(id);
     if (!latest) return '';
@@ -310,6 +347,41 @@ class Poller {
           current.tokenInvalidatedAt = Date.now();
         }
         current.pushError = errorMessage;
+      });
+      return errorMessage;
+    }
+  }
+
+  async deliverCourseLiveView(id) {
+    if (!this.pushClient || typeof this.pushClient.sendLiveView !== 'function') return '';
+    const latest = this.store.getDevice(id);
+    if (!latest || !latest.pushToken || !latest.reminders || latest.reminders.courseLiveViewEnabled !== true) {
+      return '';
+    }
+    const now = Date.now();
+    const built = buildCourseLiveViewPush(latest, now);
+    if (!built) return '';
+    const prevKey = latest.liveViewState && latest.liveViewState.lastStateKey ? latest.liveViewState.lastStateKey : '';
+    if (prevKey === built.stateKey) return '';
+    if (this.isTokenThrottled(latest, now)) {
+      return INVALID_TOKEN_THROTTLED_MESSAGE;
+    }
+    try {
+      await this.pushClient.sendLiveView(latest.pushToken, built.payload);
+      await this.applyDeviceUpdate(id, (current) => {
+        current.liveViewState = {
+          lastStateKey: built.stateKey,
+          lastVersion: built.payload.version,
+          updatedAt: now
+        };
+      });
+      return '';
+    } catch (error) {
+      const errorMessage = safeErrorMessage(error);
+      await this.applyDeviceUpdate(id, (current) => {
+        if (error && error.invalidToken === true) {
+          current.tokenInvalidatedAt = Date.now();
+        }
       });
       return errorMessage;
     }

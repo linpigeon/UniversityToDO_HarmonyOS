@@ -43,6 +43,19 @@ export class ZhengfangKbRow {
   jcs?: string;
   jc?: string;
   zcd?: string;
+  jxbsftkbj?: Object;
+}
+
+class ParsedWeekPart {
+  segment: WeekSegment;
+  hasZhou: boolean;
+  hasExplicitParity: boolean;
+
+  constructor(segment: WeekSegment, hasZhou: boolean, hasExplicitParity: boolean) {
+    this.segment = segment;
+    this.hasZhou = hasZhou;
+    this.hasExplicitParity = hasExplicitParity;
+  }
 }
 
 class KbListEnvelope {
@@ -96,38 +109,13 @@ export function parseWeekRange(text: string): WeekSegment[] {
   if (text.trim().length === 0) {
     return segments;
   }
-  let body = text.trim();
-  let guard = 0;
-  while (guard < 8) {
-    guard++;
-    const open = body.search(/[（(]/);
-    if (open < 0) {
-      break;
-    }
-    const closeMatch = /[）)]/.exec(body.substring(open));
-    if (closeMatch === null) {
-      break;
-    }
-    const close = open + closeMatch.index;
-    const inner = body.substring(open + 1, close);
-    let replacement = '';
-    if (inner.indexOf('节') >= 0) {
-      replacement = '';
-    } else if (inner.indexOf('单') >= 0) {
-      replacement = '单';
-    } else if (inner.indexOf('双') >= 0) {
-      replacement = '双';
-    } else {
-      replacement = inner.indexOf('周') >= 0 ? inner : `${inner}周`;
-    }
-    body = (body.substring(0, open) + replacement + body.substring(close + 1)).trim();
-  }
-
+  const body = text.trim().replace(/[（(][^）)]*节[^）)]*[）)]/g, ' ').trim();
   if (body.length === 0) {
     return segments;
   }
 
   const parts = body.split(/[,，;；、]/);
+  const parsedParts: ParsedWeekPart[] = [];
   for (const rawPart of parts) {
     const trimmedPart = rawPart.trim();
     if (trimmedPart.length === 0) {
@@ -138,8 +126,15 @@ export function parseWeekRange(text: string): WeekSegment[] {
     if (hasOdd && hasEven) {
       return [];
     }
+    const hasZhou = trimmedPart.indexOf('周') >= 0;
+    const hasExplicitParity = hasOdd || hasEven;
     const parity = hasOdd ? WeekParity.Odd : hasEven ? WeekParity.Even : WeekParity.Every;
-    const part = trimmedPart.split('周').join('').split('单').join('').split('双').join('').trim();
+    const part = trimmedPart
+      .replace(/[()（）]/g, '')
+      .split('周').join('')
+      .split('单').join('')
+      .split('双').join('')
+      .trim();
     if (part.length === 0) {
       return [];
     }
@@ -152,7 +147,32 @@ export function parseWeekRange(text: string): WeekSegment[] {
     if (start < 1 || end < start || start > Timetable.MAX_WEEK || end > Timetable.MAX_WEEK) {
       return [];
     }
-    segments.push(new WeekSegment(start, end, parity));
+    parsedParts.push(new ParsedWeekPart(new WeekSegment(start, end, parity), hasZhou, hasExplicitParity));
+  }
+
+  if (parsedParts.length > 1) {
+    const last = parsedParts[parsedParts.length - 1];
+    if (last.hasExplicitParity) {
+      let allPrecedingBare = true;
+      for (let index = 0; index < parsedParts.length - 1; index++) {
+        if (parsedParts[index].hasZhou || parsedParts[index].hasExplicitParity) {
+          allPrecedingBare = false;
+          break;
+        }
+      }
+      if (allPrecedingBare) {
+        for (let index = 0; index < parsedParts.length - 1; index++) {
+          const item = parsedParts[index];
+          if (item.segment.startWeek !== item.segment.endWeek) {
+            item.segment.parity = last.segment.parity;
+          }
+        }
+      }
+    }
+  }
+
+  for (const item of parsedParts) {
+    segments.push(item.segment);
   }
   return segments;
 }
@@ -278,12 +298,23 @@ function buildItem(name: string, teacher: string, location: string, weekday: num
   return item;
 }
 
+function isMakeupFlag(value: Object | undefined): boolean {
+  return value === 1 || value === true || (typeof value === 'string' && value.trim() === '1');
+}
+
+function hasMakeupPrefix(name: string): boolean {
+  return /^\s*(?:【\s*调\s*】|【\s*tune\s*】|\[\s*调\s*\]|（\s*调\s*）|\(\s*调\s*\))/i.test(name);
+}
+
 export function fromKbList(rows: ZhengfangKbRow[], term: number, periods: PeriodSlot[]): ParsedSchedule {
   const items: ScheduleItem[] = [];
   const warnings: string[] = [];
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index];
-    const name = (row.kcmc ?? '').trim();
+    let name = (row.kcmc ?? '').trim();
+    if (name.length > 0 && isMakeupFlag(row.jxbsftkbj) && !hasMakeupPrefix(name)) {
+      name = `【调】${name}`;
+    }
     const teacher = (row.xm ?? '').trim();
     const location = (row.cdmc ?? '').trim();
     const weekday = parseWeekday(numericWeekday(row.xqj), row.xqjmc ?? '');

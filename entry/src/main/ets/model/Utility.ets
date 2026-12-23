@@ -16,10 +16,21 @@ export class ElectricityUsageSnapshot {
   use: number = 0;
 }
 
+export class ElectricityDailyRecord {
+  roomVerify: string = '';
+  date: string = '';
+  dayUse: number = 0;
+  odd: number = 0;
+  sumUse: number = 0;
+  daySumBuy: number = 0;
+  daySumBuyFare: number = 0;
+}
+
 export class ElectricityCacheFile {
   schemaVersion: number = 1;
   rooms: ElectricityRoom[] = [];
   usageHistory: ElectricityUsageSnapshot[] = [];
+  dailyRecords: ElectricityDailyRecord[] = [];
   syncedAt: number = 0;
 
   static from(value: ElectricityCacheFile): ElectricityCacheFile {
@@ -39,6 +50,17 @@ export class ElectricityCacheFile {
       result.recordedAt = snapshot.recordedAt ?? 0;
       result.roomVerify = snapshot.roomVerify ?? '';
       result.use = snapshot.use ?? 0;
+      return result;
+    });
+    file.dailyRecords = (value.dailyRecords ?? []).map((record: ElectricityDailyRecord): ElectricityDailyRecord => {
+      const result = new ElectricityDailyRecord();
+      result.roomVerify = record.roomVerify ?? '';
+      result.date = record.date ?? '';
+      result.dayUse = record.dayUse ?? 0;
+      result.odd = record.odd ?? 0;
+      result.sumUse = record.sumUse ?? 0;
+      result.daySumBuy = record.daySumBuy ?? 0;
+      result.daySumBuyFare = record.daySumBuyFare ?? 0;
       return result;
     });
     file.syncedAt = value.syncedAt ?? 0;

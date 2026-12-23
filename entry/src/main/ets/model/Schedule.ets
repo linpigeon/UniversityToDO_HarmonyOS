@@ -4,6 +4,12 @@ export enum WeekParity {
   Even = 2
 }
 
+export enum ScheduleOverrideType {
+  CancelCourse = 0,
+  ModifyCourse = 1,
+  SwapWeekday = 2
+}
+
 export class ScheduleItem {
   id: string = '';
   name: string = '';
@@ -18,6 +24,9 @@ export class ScheduleItem {
   startTime: string = '08:00';
   endTime: string = '09:40';
   term: number = 202601;
+  customColor: string = '';
+  credit: number = 0;
+  note: string = '';
 
   static from(value: ScheduleItem): ScheduleItem {
     const item = new ScheduleItem();
@@ -33,8 +42,66 @@ export class ScheduleItem {
     item.weekParity = value.weekParity;
     item.startTime = value.startTime;
     item.endTime = value.endTime;
-    item.term = value.term;
+    item.term = typeof value.term === 'number' && Number.isFinite(value.term) ? value.term : 0;
+    item.customColor = typeof value.customColor === 'string' ? value.customColor : '';
+    item.credit = typeof value.credit === 'number' && Number.isFinite(value.credit) ? value.credit : 0;
+    item.note = typeof value.note === 'string' ? value.note : '';
     return item;
+  }
+}
+
+export class ScheduleOverride {
+  id: string = '';
+  type: ScheduleOverrideType = ScheduleOverrideType.CancelCourse;
+  date: string = '';
+  scheduleItemId: string = '';
+  targetWeekday: number = 0;
+  newStartPeriod: number = 0;
+  newEndPeriod: number = 0;
+  newLocation: string = '';
+  newTeacher: string = '';
+  note: string = '';
+
+  static from(value: ScheduleOverride): ScheduleOverride {
+    const ov = new ScheduleOverride();
+    ov.id = typeof value.id === 'string' ? value.id : '';
+    ov.type = typeof value.type === 'number' ? value.type : ScheduleOverrideType.CancelCourse;
+    ov.date = typeof value.date === 'string' ? value.date : '';
+    ov.scheduleItemId = typeof value.scheduleItemId === 'string' ? value.scheduleItemId : '';
+    ov.targetWeekday = typeof value.targetWeekday === 'number' && Number.isFinite(value.targetWeekday)
+      ? Math.floor(value.targetWeekday) : 0;
+    ov.newStartPeriod = typeof value.newStartPeriod === 'number' && Number.isFinite(value.newStartPeriod)
+      ? Math.floor(value.newStartPeriod) : 0;
+    ov.newEndPeriod = typeof value.newEndPeriod === 'number' && Number.isFinite(value.newEndPeriod)
+      ? Math.floor(value.newEndPeriod) : 0;
+    ov.newLocation = typeof value.newLocation === 'string' ? value.newLocation : '';
+    ov.newTeacher = typeof value.newTeacher === 'string' ? value.newTeacher : '';
+    ov.note = typeof value.note === 'string' ? value.note : '';
+    return ov;
+  }
+}
+
+export class NamedTimetable {
+  id: string = '';
+  name: string = '';
+  term: number = 0;
+  termStartDate: string = '';
+  totalWeeks: number = 20;
+  items: ScheduleItem[] = [];
+  overrides: ScheduleOverride[] = [];
+
+  static from(value: NamedTimetable): NamedTimetable {
+    const tt = new NamedTimetable();
+    tt.id = typeof value.id === 'string' ? value.id : '';
+    tt.name = typeof value.name === 'string' ? value.name : '';
+    tt.term = typeof value.term === 'number' && Number.isFinite(value.term) ? Math.floor(value.term) : 0;
+    tt.termStartDate = typeof value.termStartDate === 'string' ? value.termStartDate : '';
+    tt.totalWeeks = typeof value.totalWeeks === 'number' && Number.isFinite(value.totalWeeks) && value.totalWeeks > 0
+      ? Math.floor(value.totalWeeks) : 20;
+    tt.items = Array.isArray(value.items) ? value.items.map((item: ScheduleItem) => ScheduleItem.from(item)) : [];
+    tt.overrides = Array.isArray(value.overrides)
+      ? value.overrides.map((ov: ScheduleOverride) => ScheduleOverride.from(ov)) : [];
+    return tt;
   }
 }
 
@@ -67,6 +134,9 @@ export class ScheduleFile {
   schemaVersion: number = 1;
   items: ScheduleItem[] = [];
   periods: PeriodSlot[] = [];
+  overrides: ScheduleOverride[] = [];
+  timetables: NamedTimetable[] = [];
+  activeTimetableId: string = '';
 }
 
 export function defaultPeriods(): PeriodSlot[] {

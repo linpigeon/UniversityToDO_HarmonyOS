@@ -1,4 +1,5 @@
 import { AcademicStats, ExamInfo, GradeInfo } from '../model/Academic';
+import { extractZhengfangContextPrefix } from './UniversalAcademicParser';
 
 interface AcademicResultShell {
   done?: boolean;
@@ -82,21 +83,44 @@ export class AcademicService {
 
   static examUrl(loginUrl: string): string {
     const origin = AcademicService.origin(loginUrl);
-    return `${origin}/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default`;
+    const prefix = extractZhengfangContextPrefix(loginUrl);
+    return `${origin}${prefix}/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default`;
   }
 
   static gradeUrl(loginUrl: string): string {
     const origin = AcademicService.origin(loginUrl);
-    return `${origin}/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default`;
+    const prefix = extractZhengfangContextPrefix(loginUrl);
+    return `${origin}${prefix}/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default`;
+  }
+
+  static captureFramesScript(): string {
+    return `(function(){
+      var frames=[];
+      function collect(win){
+        try{
+          var doc=win.document;
+          if(!doc||!doc.documentElement)return;
+          frames.push('<!-- FRAME: '+win.location.href+' -->\\n'+doc.documentElement.outerHTML);
+          for(var i=0;i<win.frames.length;i++){
+            collect(win.frames[i]);
+          }
+        }catch(e){}
+      }
+      collect(window);
+      return JSON.stringify({url:window.location.href,html:frames.join('\\n<!--__UTODO_FRAME__-->\\n')});
+    })()`;
   }
 
   static buildExamScript(year: number, semester: number, expectedOrigin: string = ''): string {
     const originGuard = expectedOrigin.trim().length > 0
       ? JSON.stringify(AcademicService.origin(expectedOrigin).toLowerCase())
       : '""';
+    const contextPrefix = JSON.stringify(extractZhengfangContextPrefix(expectedOrigin));
     return `(()=>{
       const expectedOrigin=${originGuard};
-      if(expectedOrigin&&(location.protocol!=='https:'||location.origin!==expectedOrigin)){
+      const ctxPrefix=${contextPrefix};
+      const allowHttp=expectedOrigin.startsWith('http://');
+      if(expectedOrigin&&((!allowHttp&&location.protocol!=='https:')||location.origin!==expectedOrigin)){
         window.__utAcademicResult={done:true,ok:false,message:'当前页面不在已配置的教务系统 HTTPS 域名下，已阻止读取',items:[],grades:[],allGrades:[],planItems:[]};
         return 'blocked';
       }
@@ -112,7 +136,7 @@ export class AcademicService {
             p.set('_search','false');p.set('nd',String(Date.now()));
             p.set('queryModel.showCount','100');p.set('queryModel.currentPage',String(page));
             p.set('queryModel.sortName',' ');p.set('queryModel.sortOrder','asc');p.set('time',String(page));
-            const r=await fetch('/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',{
+            const r=await fetch(ctxPrefix+'/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',{
               method:'POST',credentials:'same-origin',
               headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-Requested-With':'XMLHttpRequest'},
               body:p.toString()
@@ -149,9 +173,12 @@ export class AcademicService {
     const originGuard = expectedOrigin.trim().length > 0
       ? JSON.stringify(AcademicService.origin(expectedOrigin).toLowerCase())
       : '""';
+    const contextPrefix = JSON.stringify(extractZhengfangContextPrefix(expectedOrigin));
     return `(()=>{
       const expectedOrigin=${originGuard};
-      if(expectedOrigin&&(location.protocol!=='https:'||location.origin!==expectedOrigin)){
+      const ctxPrefix=${contextPrefix};
+      const allowHttp=expectedOrigin.startsWith('http://');
+      if(expectedOrigin&&((!allowHttp&&location.protocol!=='https:')||location.origin!==expectedOrigin)){
         window.__utAcademicResult={done:true,ok:false,message:'当前页面不在已配置的教务系统 HTTPS 域名下，已阻止读取',items:[],grades:[],allGrades:[],planItems:[]};
         return 'blocked';
       }
@@ -166,7 +193,7 @@ export class AcademicService {
             p.set('_search','false');p.set('nd',String(Date.now()));
             p.set('queryModel.showCount','100');p.set('queryModel.currentPage',String(page));
             p.set('queryModel.sortName',' ');p.set('queryModel.sortOrder','asc');p.set('time',String(page));
-            const r=await fetch('/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',{
+            const r=await fetch(ctxPrefix+'/cjcx/cjcx_cxXsgrcj.html?doType=query&gnmkdm=N305005',{
               method:'POST',credentials:'same-origin',
               headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-Requested-With':'XMLHttpRequest'},
               body:p.toString()
@@ -186,7 +213,7 @@ export class AcademicService {
           p.set('_search','false');p.set('nd',String(Date.now()));
           p.set('queryModel.showCount','100');p.set('queryModel.currentPage','1');
           p.set('queryModel.sortName',' ');p.set('queryModel.sortOrder','asc');p.set('time','1');
-          const r=await fetch('/jxzxjhgl/jxzxjhck_cxJxzxjhckIndex.html?doType=query',{
+          const r=await fetch(ctxPrefix+'/jxzxjhgl/jxzxjhck_cxJxzxjhckIndex.html?doType=query',{
             method:'POST',credentials:'same-origin',
             headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8','X-Requested-With':'XMLHttpRequest'},
             body:p.toString()
@@ -365,7 +392,7 @@ export class AcademicService {
   }
 
   private static origin(url: string): string {
-    const match = /^https:\/\/[^/]+/i.exec(url.trim());
+    const match = /^https?:\/\/[^/]+/i.exec(url.trim());
     return match === null ? '' : match[0];
   }
 

@@ -1,4 +1,5 @@
 export class ExamInfo {
+  id: string = '';
   academicYear: number = 0;
   semester: number = 0;
   courseName: string = '';
@@ -14,6 +15,7 @@ export class ExamInfo {
   remark: string = '';
   startAt: number = 0;
   endAt: number = 0;
+  isManual: boolean = false;
 }
 
 export class ExamCacheFile {
@@ -28,6 +30,7 @@ export class ExamCacheFile {
     file.schemaVersion = value.schemaVersion ?? 1;
     file.items = (value.items ?? []).map((item: ExamInfo): ExamInfo => {
       const exam = new ExamInfo();
+      exam.id = item.id ?? '';
       exam.academicYear = item.academicYear ?? 0;
       exam.semester = item.semester ?? 0;
       exam.courseName = item.courseName ?? '';
@@ -43,6 +46,7 @@ export class ExamCacheFile {
       exam.remark = item.remark ?? '';
       exam.startAt = item.startAt ?? 0;
       exam.endAt = item.endAt ?? 0;
+      exam.isManual = item.isManual ?? false;
       return exam;
     });
     file.lastAcademicYear = value.lastAcademicYear ?? 0;

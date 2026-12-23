@@ -39,13 +39,17 @@ export function remainingText(timestamp: number | null, now: number): string {
   const left = timestamp - now;
   const absolute = Math.abs(left);
   const prefix = left < 0 ? '已过期 ' : '剩 ';
-  if (absolute >= 86400000) {
-    return `${prefix}${(absolute / 86400000).toFixed(1)} 天`;
+  const totalMinutes = Math.max(1, Math.floor(absolute / 60000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return hours > 0 ? `${prefix}${days} 天 ${hours} 小时` : `${prefix}${days} 天`;
   }
-  if (absolute >= 3600000) {
-    return `${prefix}${(absolute / 3600000).toFixed(1)} 小时`;
+  if (hours > 0) {
+    return minutes > 0 ? `${prefix}${hours} 小时 ${minutes} 分钟` : `${prefix}${hours} 小时`;
   }
-  return `${prefix}${Math.max(1, Math.floor(absolute / 60000))} 分钟`;
+  return `${prefix}${Math.max(1, minutes)} 分钟`;
 }
 
 export function parseLocalDateTime(value: string): number | null {

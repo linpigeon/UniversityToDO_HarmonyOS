@@ -4,11 +4,12 @@ import { ElectricityRoom, WaterBill } from '../model/Utility';
 import {
   buildElectricityDailySeries,
   buildElectricityMonthlySeries,
-  buildWaterDailySeries,
   buildWaterMonthlySeries,
+  formatUsageNumber,
   UtilityChartSeries,
   UtilityUsagePoint
 } from '../service/UtilityUsageStats';
+import { WaterMonthlySummary, WaterService } from '../service/WaterService';
 import {
   TodoColors,
   accentFill,
@@ -48,8 +49,6 @@ export struct UtilityView {
   @State private chartMode: number = 0;
   @State private selectedElecKey: string = '';
   @State private selectedWaterKey: string = '';
-  @State private expandCurrentBills: boolean = false;
-  @State private expandHistoryBills: boolean = false;
 
   aboutToAppear(): void {
     this.tab = this.store.utilityTab;
@@ -59,6 +58,11 @@ export struct UtilityView {
       ? this.store.electricityCache.rooms[0].roomVerify : '';
     const status = this.store.electricityStatus;
     this.message = (status === '本地缓存，点击刷新更新' || status === '输入学号后查询宿舍电费') ? '' : status;
+    if (this.store.settings.electricityAccount.trim().length > 0 &&
+      this.store.electricityCache.dailyRecords.length === 0 &&
+      !this.store.electricityBusy) {
+      this.store.refreshElectricity().catch(() => {});
+    }
   }
 
   private dark(): boolean {
@@ -152,15 +156,30 @@ export struct UtilityView {
     const roomVerify = room ? room.roomVerify : '';
     const now = Date.now();
     return this.chartMode === 0
-      ? buildElectricityDailySeries(this.store.electricityCache.usageHistory, roomVerify, now)
-      : buildElectricityMonthlySeries(this.store.electricityCache.usageHistory, roomVerify, now);
+      ? buildElectricityDailySeries(
+          this.store.electricityCache.usageHistory,
+          roomVerify,
+          now,
+          this.store.electricityCache.dailyRecords,
+          this.store.electricityCache.rooms,
+          this.store.electricityCache.syncedAt
+        )
+      : buildElectricityMonthlySeries(
+          this.store.electricityCache.usageHistory,
+          roomVerify,
+          now,
+          this.store.electricityCache.dailyRecords,
+          this.store.electricityCache.rooms,
+          this.store.electricityCache.syncedAt
+        );
   }
 
   private waterSeries(): UtilityChartSeries {
-    const now = Date.now();
-    return this.chartMode === 0
-      ? buildWaterDailySeries(this.store.waterCache.latestBills, this.store.waterCache.historyBills, now)
-      : buildWaterMonthlySeries(this.store.waterCache.latestBills, this.store.waterCache.historyBills, now);
+    return buildWaterMonthlySeries(
+      this.store.waterCache.latestBills,
+      this.store.waterCache.historyBills,
+      Date.now()
+    );
   }
 
   private parseThresholdInput(): number {
@@ -183,9 +202,11 @@ export struct UtilityView {
       threshold,
       this.store.settings.notifyElectricityLowBalance
     ).then((result: string): void => {
-      this.message = result.length > 0 ? result : '完美校园学号已保存，点击刷新获取电费';
-      if (result.length === 0) {
-        this.store.showToast('完美校园学号已保存');
+      if (result.length > 0) {
+        this.message = result;
+      } else {
+        this.message = '';
+        this.store.showToast('学号已保存');
       }
     }).catch((error: Error): void => {
       this.message = `保存配置失败：${error.message}`;
@@ -205,12 +226,14 @@ export struct UtilityView {
         return;
       }
       this.store.refreshElectricity().then((status: string): void => {
-        this.message = status;
         const selected = this.selectedRoom();
         this.selectedRoomVerify = selected ? selected.roomVerify : '';
         this.selectedElecKey = '';
         if (status.indexOf('失败') < 0 && status.indexOf('请先') < 0) {
+          this.message = '';
           this.store.showToast(status.length > 0 ? status : '电费数据已刷新');
+        } else {
+          this.message = status;
         }
       }).catch((error: Error): void => {
         this.message = `电费刷新失败：${error.message}`;
@@ -304,21 +327,10 @@ export struct UtilityView {
       `${date.getMinutes().toString().padStart(2, '0')}`;
   }
 
-  private visibleLatestBills(): WaterBill[] {
-    const list = this.store.waterCache.latestBills;
-    return this.expandCurrentBills ? list : list.slice(0, 4);
-  }
-
-  private visibleHistoryBills(): WaterBill[] {
-    const list = this.store.waterCache.historyBills;
-    return this.expandHistoryBills ? list : list.slice(0, 6);
-  }
-
   private switchChartMode(mode: number): void {
     if (this.chartMode === mode) return;
     this.chartMode = mode;
     this.selectedElecKey = '';
-    this.selectedWaterKey = '';
   }
 
   private isPointSelected(isWater: boolean, key: string): boolean {
@@ -349,7 +361,8 @@ export struct UtilityView {
 
   private pointForEachKey(isWater: boolean, point: UtilityUsagePoint): string {
     const selected = this.isPointSelected(isWater, point.key) ? 1 : 0;
-    return `${this.chartMode}-${point.key}-${point.valueText}-${point.isPeak ? 1 : 0}-${selected}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`;
+    const modeTag = isWater ? 1 : this.chartMode;
+    return `${modeTag}-${point.key}-${point.valueText}-${point.isPeak ? 1 : 0}-${selected}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`;
   }
 
   private barBackgroundColor(point: UtilityUsagePoint, isWater: boolean): string {
@@ -402,10 +415,10 @@ export struct UtilityView {
         .layoutWeight(1)
         .alignItems(VerticalAlign.Center)
 
-        Text(`${bill.usage.toFixed(2)} m³`)
+        Text(`${formatUsageNumber(bill.usage)} m³`)
           .fontSize(12)
           .fontColor(this.secondaryColor())
-        Text(`¥ ${bill.fee.toFixed(2)}`)
+        Text(`¥ ${WaterService.round2(bill.fee).toFixed(2)}`)
           .fontSize(14.5)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.waterColor())
@@ -413,13 +426,66 @@ export struct UtilityView {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Text(`${bill.startDate} – ${bill.endDate}`)
-        .fontSize(10.5)
-        .fontColor(this.tertiaryColor())
-        .width('100%')
+      Row({ space: 8 }) {
+        Text(`${bill.startDate} – ${bill.endDate}`)
+          .fontSize(10.5)
+          .fontColor(this.tertiaryColor())
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(`人均 ¥ ${WaterService.perPersonFee(bill.fee).toFixed(2)}`)
+          .fontSize(10.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.waterColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .padding({ left: 10, right: 10, top: 7, bottom: 7 })
+    .backgroundColor(this.surfaceSubColor())
+    .borderRadius(12)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  waterMonthRow(group: WaterMonthlySummary) {
+    Column({ space: 4 }) {
+      Row({ space: 8 }) {
+        Text(group.monthLabel)
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.textColor())
+          .layoutWeight(1)
+          .maxLines(1)
+        Text(`${group.totalUsage} m³`)
+          .fontSize(11.5)
+          .fontColor(this.secondaryColor())
+        Text(`¥ ${group.totalFee.toFixed(2)}`)
+          .fontSize(14)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.waterColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 8 }) {
+        Text(group.detailText)
+          .fontSize(10.5)
+          .fontColor(this.tertiaryColor())
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(`人均 ¥ ${group.perPersonFee.toFixed(2)}`)
+          .fontSize(10.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.waterColor())
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ left: 10, right: 10, top: 8, bottom: 8 })
     .backgroundColor(this.surfaceSubColor())
     .borderRadius(12)
     .alignItems(HorizontalAlign.Start)
@@ -446,11 +512,13 @@ export struct UtilityView {
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(this.textColor())
-          Text(this.selectedRoom() ? (this.selectedRoom() as ElectricityRoom).roomName : '未绑定宿舍')
-            .fontSize(11)
-            .fontColor(this.tertiaryColor())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.selectedRoom()) {
+            Text((this.selectedRoom() as ElectricityRoom).roomName)
+              .fontSize(11)
+              .fontColor(this.tertiaryColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -536,7 +604,7 @@ export struct UtilityView {
         }
       } else {
         Row({ space: 10 }) {
-          Text('未绑定完美校园学号，配置后即可查询')
+          Text('请先配置学号')
             .fontSize(12)
             .fontColor(this.secondaryColor())
             .lineHeight(18)
@@ -621,54 +689,58 @@ export struct UtilityView {
       .alignItems(VerticalAlign.Center)
 
       if (this.store.waterCache.latestBills.length > 0) {
-        Row({ space: 8 }) {
+        Column({ space: 4 }) {
           Row({ space: 8 }) {
-            Text(`¥ ${this.waterFeeTotal(this.store.waterCache.latestBills).toFixed(2)}`)
-              .fontSize(32)
+            Text(`¥ ${WaterService.round2(this.waterFeeTotal(this.store.waterCache.latestBills)).toFixed(2)}`)
+              .fontSize(30)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.waterColor())
-            Text(`${this.waterUsageTotal(this.store.waterCache.latestBills).toFixed(2)} m³`)
-              .fontSize(13)
-              .fontColor(this.secondaryColor())
-              .padding({ bottom: 4 })
+            Blank()
+            if (this.store.waterCache.syncedAt > 0) {
+              Text(this.shortTimeText(this.store.waterCache.syncedAt))
+                .fontSize(11)
+                .fontColor(this.tertiaryColor())
+            }
           }
-          .layoutWeight(1)
+          .width('100%')
           .alignItems(VerticalAlign.Bottom)
 
-          if (this.store.waterCache.syncedAt > 0) {
-            Text(this.shortTimeText(this.store.waterCache.syncedAt))
-              .fontSize(11)
-              .fontColor(this.tertiaryColor())
+          Row({ space: 6 }) {
+            Text(`4人均摊 · 人均 ¥ ${WaterService.perPersonFee(this.waterFeeTotal(this.store.waterCache.latestBills)).toFixed(2)}`)
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.waterColor())
+            Text(`· 共 ${formatUsageNumber(WaterService.round2(this.waterUsageTotal(this.store.waterCache.latestBills)))} m³`)
+              .fontSize(12)
+              .fontColor(this.secondaryColor())
           }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
         }
         .width('100%')
-        .alignItems(VerticalAlign.Bottom)
+        .alignItems(HorizontalAlign.Start)
 
-        Column({ space: 6 }) {
-          ForEach(this.visibleLatestBills(), (bill: WaterBill) => {
-            this.waterBillRow(bill)
-          }, (bill: WaterBill) =>
-            `cur-${bill.sequence}-${bill.waterType}-${bill.startDate}-${bill.endDate}-${bill.fee}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+        Scroll() {
+          Column({ space: 6 }) {
+            ForEach(this.store.waterCache.latestBills, (bill: WaterBill) => {
+              this.waterBillRow(bill)
+            }, (bill: WaterBill) =>
+              `cur-${bill.sequence}-${bill.waterType}-${bill.startDate}-${bill.endDate}-${bill.fee}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+          }
+          .width('100%')
         }
         .width('100%')
-
-        if (this.store.waterCache.latestBills.length > 4) {
-          Button(this.expandCurrentBills ? '收起' : `展开全部 ${this.store.waterCache.latestBills.length} 条`, { type: ButtonType.Capsule })
-            .width('100%')
-            .height(32)
-            .fontSize(11.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.accentColor())
-            .backgroundColor(controlBg(this.dark(), this.immersive()))
-            .borderWidth(this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-            .onClick(() => this.expandCurrentBills = !this.expandCurrentBills)
-        }
+        .constraintSize({ maxHeight: 192 })
+        .scrollBar(BarState.Auto)
+        .nestedScroll({
+          scrollForward: NestedScrollMode.PARENT_FIRST,
+          scrollBackward: NestedScrollMode.SELF_FIRST
+        })
       } else {
         Row({ space: 10 }) {
           Text(this.store.waterCache.historyBills.length > 0
-            ? `本学期暂无新账单（已有 ${this.store.waterCache.historyBills.length} 条往期）`
-            : '暂无水费记录，点击「查询」获取')
+            ? '本学期暂无新账单'
+            : '暂无水费记录')
             .fontSize(12)
             .fontColor(this.secondaryColor())
             .lineHeight(18)
@@ -757,17 +829,21 @@ export struct UtilityView {
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        Row({ space: 5 }) {
-          Column()
-            .width(8)
-            .height(8)
-            .borderRadius(4)
-            .backgroundColor(isWater ? this.waterColor() : this.accentColor())
-          Text('峰值')
-            .fontSize(10.5)
-            .fontColor(this.tertiaryColor())
+        if (!isWater) {
+          this.chartModeToggle()
+        } else {
+          Row({ space: 5 }) {
+            Column()
+              .width(8)
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor(this.waterColor())
+            Text('峰值')
+              .fontSize(10.5)
+              .fontColor(this.tertiaryColor())
+          }
+          .alignItems(VerticalAlign.Center)
         }
-        .alignItems(VerticalAlign.Center)
       }
       .width('100%')
       .alignItems(VerticalAlign.Top)
@@ -907,8 +983,6 @@ export struct UtilityView {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
           .layoutWeight(1)
-
-        this.chartModeToggle()
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -920,7 +994,7 @@ export struct UtilityView {
           }
           .layoutWeight(1)
           Column() {
-            this.usageBarChartCard('用水（m³）', this.waterSeries(), true)
+            this.usageBarChartCard('用水量（m³ · 仅按月）', this.waterSeries(), true)
           }
           .layoutWeight(1)
         }
@@ -929,7 +1003,7 @@ export struct UtilityView {
       } else {
         Column({ space: 12 }) {
           this.usageBarChartCard('用电（度）', this.electricitySeries(), false)
-          this.usageBarChartCard('用水（m³）', this.waterSeries(), true)
+          this.usageBarChartCard('用水量（m³ · 仅按月）', this.waterSeries(), true)
         }
         .width('100%')
       }
@@ -954,32 +1028,28 @@ export struct UtilityView {
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
           .layoutWeight(1)
-        Text(`${this.store.waterCache.historyBills.length} 条`)
+        Text(`${WaterService.groupByMonth(this.store.waterCache.historyBills).length} 个月`)
           .fontSize(11.5)
           .fontColor(this.tertiaryColor())
       }
       .width('100%')
 
-      Column({ space: 6 }) {
-        ForEach(this.visibleHistoryBills(), (bill: WaterBill) => {
-          this.waterBillRow(bill)
-        }, (bill: WaterBill) =>
-          `hist-${bill.sequence}-${bill.waterType}-${bill.startDate}-${bill.endDate}-${bill.fee}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+      Scroll() {
+        Column({ space: 6 }) {
+          ForEach(WaterService.groupByMonth(this.store.waterCache.historyBills), (group: WaterMonthlySummary) => {
+            this.waterMonthRow(group)
+          }, (group: WaterMonthlySummary) =>
+            `hist-m-${group.monthKey}-${group.totalFee}-${group.totalUsage}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+        }
+        .width('100%')
       }
       .width('100%')
-
-      if (this.store.waterCache.historyBills.length > 6) {
-        Button(this.expandHistoryBills ? '收起' : `展开全部 ${this.store.waterCache.historyBills.length} 条`, { type: ButtonType.Capsule })
-          .width('100%')
-          .height(32)
-          .fontSize(11.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.accentColor())
-          .backgroundColor(controlBg(this.dark(), this.immersive()))
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .onClick(() => this.expandHistoryBills = !this.expandHistoryBills)
-      }
+      .constraintSize({ maxHeight: 260 })
+      .scrollBar(BarState.Auto)
+      .nestedScroll({
+        scrollForward: NestedScrollMode.PARENT_FIRST,
+        scrollBackward: NestedScrollMode.SELF_FIRST
+      })
     }
     .width('100%')
     .padding(16)
@@ -995,56 +1065,12 @@ export struct UtilityView {
   @Builder
   overviewContent() {
     Column({ space: 14 }) {
-      if (this.store.electricityBusy) {
-        Row({ space: 8 }) {
-          LoadingProgress()
-            .width(16)
-            .height(16)
-            .color(this.accentColor())
-          Text('正在查询宿舍电费…')
-            .fontSize(11.5)
-            .fontColor(this.accentColor())
-        }
-        .width('100%')
-      }
-
       if (this.message.length > 0) {
         Text(this.message)
           .fontSize(11.5)
           .fontColor(this.isErrorMessage() ? this.overdueColor() : this.tertiaryColor())
           .lineHeight(17)
           .width('100%')
-      }
-
-      if (this.isLowBalance()) {
-        Row({ space: 10 }) {
-          Column() {
-            Text('!')
-              .fontSize(12)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.dark() ? '#1B1B1B' : Color.White)
-          }
-          .width(22)
-          .height(22)
-          .borderRadius(11)
-          .backgroundColor(this.dark() ? TodoColors.warningTextDark : TodoColors.warningText)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-
-          Text(this.lowBalanceText())
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.textColor())
-            .lineHeight(18)
-            .layoutWeight(1)
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .backgroundColor(this.warningBackgroundColor())
-        .borderWidth(1)
-        .borderColor(this.warningBorderColor())
-        .borderRadius(14)
-        .alignItems(VerticalAlign.Center)
       }
 
       if (this.wide) {
@@ -1082,7 +1108,7 @@ export struct UtilityView {
   configurationContent() {
     Column({ space: 12 }) {
       Column({ space: 12 }) {
-        Text('电费配置')
+        Text('电费')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
@@ -1158,7 +1184,7 @@ export struct UtilityView {
         }
 
         Row({ space: 8 }) {
-          Text('低电量预警')
+          Text('低电量阈值')
             .fontSize(12.5)
             .fontColor(this.textColor())
             .layoutWeight(1)
@@ -1200,7 +1226,7 @@ export struct UtilityView {
         .width('100%')
 
         Row() {
-          Text('低电量通知')
+          Text('低电量提醒')
             .fontSize(12.5)
             .fontColor(this.textColor())
             .layoutWeight(1)
@@ -1222,23 +1248,17 @@ export struct UtilityView {
       .alignItems(HorizontalAlign.Start)
 
       Column({ space: 12 }) {
-        Text('水费配置')
+        Text('水费')
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
           .width('100%')
 
         Row() {
-          Column({ space: 2 }) {
-            Text('显示往期水费')
-              .fontSize(12.5)
-              .fontColor(this.textColor())
-            Text('用于查看往期账单与月度趋势')
-              .fontSize(10.5)
-              .fontColor(this.tertiaryColor())
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          Text('显示往期水费')
+            .fontSize(12.5)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.store.settings.showWaterHistory })
             .width(42)
             .height(24)
@@ -1303,6 +1323,21 @@ export struct UtilityView {
             .fontWeight(FontWeight.Bold)
             .fontColor(this.textColor())
             .layoutWeight(1)
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(17)
+              .fontColor([this.textColor()])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor(controlBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .accessibilityText('全站搜索')
+          .accessibilityDescription('全站搜索')
+          .onClick(() => this.store.beginGlobalSearch(''))
 
           if (this.tab === 0) {
             Button({ type: ButtonType.Capsule }) {

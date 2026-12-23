@@ -11,6 +11,22 @@
     {
       "name": "EntryAbility_label",
       "value": "UniversityToDo"
+    },
+    {
+      "name": "course_widget_display_name",
+      "value": "今日课程"
+    },
+    {
+      "name": "course_widget_desc",
+      "value": "正在上课与今日后续课程"
+    },
+    {
+      "name": "todo_widget_display_name",
+      "value": "待办与公告"
+    },
+    {
+      "name": "todo_widget_desc",
+      "value": "我的一天、计划内与课程公告"
     }
   ]
 }

@@ -73,7 +73,7 @@ function validateReminders(value) {
     !Number.isFinite(classReminderMinutes) || classReminderMinutes < 0 || classReminderMinutes > 120) {
     throw Object.assign(new Error('提醒时间配置无效'), { statusCode: 400 });
   }
-  for (const key of ['notifyOnNewHomework', 'notifyDueSoon', 'notifyOverdue']) {
+  for (const key of ['notifyOnNewHomework', 'notifyDueSoon', 'notifyOverdue', 'courseLiveViewEnabled']) {
     if (source[key] !== undefined && typeof source[key] !== 'boolean') {
       throw Object.assign(new Error(`${key} 必须为布尔值`), { statusCode: 400 });
     }
@@ -87,7 +87,8 @@ function validateReminders(value) {
     dueSoonMinutes,
     notifyOverdue: source.notifyOverdue ?? true,
     overdueDigestTime: source.overdueDigestTime || '08:00',
-    classReminderMinutes
+    classReminderMinutes,
+    courseLiveViewEnabled: source.courseLiveViewEnabled ?? true
   };
 }
 

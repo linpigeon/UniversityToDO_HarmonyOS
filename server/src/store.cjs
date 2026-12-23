@@ -31,7 +31,8 @@ function emptyReminders() {
     dueSoonMinutes: 60,
     notifyOverdue: true,
     overdueDigestTime: '08:00',
-    classReminderMinutes: 15
+    classReminderMinutes: 15,
+    courseLiveViewEnabled: true
   };
 }
 
@@ -45,6 +46,23 @@ function emptyLocalState() {
 
 function emptyReminderState() {
   return { sent: {} };
+}
+
+function emptyLiveViewState() {
+  return { lastStateKey: '', lastVersion: 0, updatedAt: 0 };
+}
+
+function hydrateLiveViewState(value) {
+  const result = emptyLiveViewState();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
+  if (typeof value.lastStateKey === 'string') result.lastStateKey = value.lastStateKey.slice(0, 256);
+  if (typeof value.lastVersion === 'number' && Number.isFinite(value.lastVersion) && value.lastVersion >= 0) {
+    result.lastVersion = Math.floor(value.lastVersion);
+  }
+  if (typeof value.updatedAt === 'number' && Number.isFinite(value.updatedAt) && value.updatedAt >= 0) {
+    result.updatedAt = value.updatedAt;
+  }
+  return result;
 }
 
 const REMINDER_STATE_KEY_LIMIT = 1024;
@@ -136,6 +154,7 @@ class DeviceStore {
         schedule: hydrateSchedule(credentials.schedule),
         localState: hydrateLocalState(credentials.localState),
         reminderState: hydrateReminderState(record.reminderState),
+        liveViewState: hydrateLiveViewState(record.liveViewState),
         createdAt: record.createdAt,
         updatedAt: record.updatedAt,
         lastPollAt: record.lastPollAt || 0,
@@ -206,6 +225,7 @@ class DeviceStore {
         ? { ...emptyLocalState(), ...input.localState }
         : (previous ? previous.localState : emptyLocalState()),
       reminderState: previous ? previous.reminderState : emptyReminderState(),
+      liveViewState: previous ? previous.liveViewState : emptyLiveViewState(),
       createdAt: previous ? previous.createdAt : now,
       updatedAt: now,
       lastPollAt: previous ? previous.lastPollAt : 0,
@@ -339,6 +359,7 @@ class DeviceStore {
           pushError: device.pushError,
           tokenInvalidatedAt: device.tokenInvalidatedAt || 0,
           reminderState: device.reminderState,
+          liveViewState: device.liveViewState || emptyLiveViewState(),
           sources: device.sources
         };
       }

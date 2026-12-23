@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
-import { curves, uiMaterial } from '@kit.ArkUI';
+import { curves, LengthMetrics, uiMaterial } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import {
   TodoColors,
@@ -14,7 +14,14 @@ import {
   textSecondary,
   textTertiary
 } from './Theme';
-import { clearSourceCookies } from './AccountLoginView';
+import { clearSourceCookies, yktSiteTitle } from './AccountLoginView';
+import {
+  DEFAULT_YKT_BASE_URL,
+  isValidJwUrl,
+  normalizeYktBaseUrl,
+  YKT_BASE_URL_PRESETS,
+  YktBaseUrlPreset
+} from '../model/AppSettings';
 import {
   cardBg,
   cardBlur,
@@ -22,32 +29,56 @@ import {
   controlBg,
   glassBlurOptions,
   glassHighlightColor,
-  immersiveHardwareHint,
   sheetBg,
   softAccentGlassBg,
   subSurfaceBg
 } from './Glass';
 import { LegalDocKind, LegalDocumentView } from './LegalDocumentView';
 import { academicYearOptions, parseTermDate, termDateText } from '../service/AcademicPicker';
+import { CloudDeviceItem, DEFAULT_CLOUD_SERVER_URL, detectCloudDeviceIdentity } from '../service/CloudAccountService';
+import { normalizeCloudPushCategory } from '../service/CloudPushService';
+import { DEFAULT_PORTAL_URL, migratePortalUrl } from '../service/CookieJar';
 
 @Component
 export struct SettingsView {
   @ObjectLink store: AppStore;
   onBack: () => void = () => {};
   onLogin: (source: string) => void = () => {};
+  onOpenPortal: () => void = () => {};
   onTutorial: () => void = () => {};
 
   @Link @Watch('onActiveSectionChanged') activeSection: string;
   @State private message: string = '';
   @State private notificationMessage: string = '';
   @State private pushMessage: string = '';
+  @State private cloudSyncMessage: string = '';
+  @State private cloudSyncPairingInput: string = '';
   @State private watchMessage: string = '';
   @State private liveViewHint: string = '';
   @State private wallpaperTransparencyDraft: number = 0;
   @State private dueSoonText: string = '60';
   @State private backupBusy: boolean = false;
+  @State private keepAliveBusy: boolean = false;
   @State private confirmLogoutSource: string = '';
   @State private cloudPushConfirmVisible: boolean = false;
+  @State private cloudAuthMode: string = 'login';
+  @State private cloudServerUrlInput: string = DEFAULT_CLOUD_SERVER_URL;
+  @State private cloudUsernameInput: string = '';
+  @State private cloudPasswordInput: string = '';
+  @State private cloudDisplayNameInput: string = '';
+  @State private cloudRegisterNoteInput: string = '';
+  @State private cloudPairCodeInput: string = '';
+  @State private cloudAccountMessage: string = '';
+  @State private cloudDevicesExpanded: boolean = false;
+  @State private cloudRenameInput: string = '';
+  @State private cloudPasswordPanelExpanded: boolean = false;
+  @State private cloudCurrentPwdInput: string = '';
+  @State private cloudNewPwdInput: string = '';
+  @State private cloudRevokeOthers: boolean = true;
+  @State private cloudPushPollingActive: boolean = true;
+  @State private yktBaseUrlInput: string = DEFAULT_YKT_BASE_URL;
+  @State private yktSwitchBusy: boolean = false;
+  @State private yktSiteMessage: string = '';
   @Link legalDocVisible: boolean;
   @State private legalDocKind: LegalDocKind = 'agreement';
 
@@ -67,14 +98,24 @@ export struct SettingsView {
   aboutToAppear(): void {
     this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
     this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
+    this.cloudServerUrlInput = this.store.settings.cloudSyncUrl || DEFAULT_CLOUD_SERVER_URL;
+    this.cloudRenameInput = this.store.settings.cloudAccountDeviceName || '';
+    this.yktBaseUrlInput = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
     this.store.refreshNotificationStatus();
   }
 
   private onActiveSectionChanged(): void {
+    this.message = '';
     if (this.activeSection.length === 0) {
       this.confirmLogoutSource = '';
       this.cloudPushConfirmVisible = false;
       this.legalDocVisible = false;
+      this.cloudSyncPairingInput = '';
+      this.cloudSyncMessage = '';
+      this.cloudPasswordInput = '';
+      this.cloudCurrentPwdInput = '';
+      this.cloudNewPwdInput = '';
+      this.cloudAccountMessage = '';
     }
   }
 
@@ -130,6 +171,9 @@ export struct SettingsView {
   }
 
   private termLabel(): string {
+    if (this.store.settings.term <= 0) {
+      return '自动识别学期';
+    }
     const year = Math.floor(this.store.settings.term / 100);
     const sem = Math.max(1, Math.min(3, this.store.settings.term % 100));
     return `${year}–${year + 1} 第${sem}学期`;
@@ -161,7 +205,44 @@ export struct SettingsView {
   }
 
   private aboutSummary(): string {
-    return this.appVersionLabel();
+    const syncText = this.store.settings.cloudSyncEnabled
+      ? `云同步：${this.store.cloudSyncStateLabel}`
+      : '云同步未启用';
+    return `${syncText} · ${this.appVersionLabel()}`;
+  }
+
+  private cloudSyncDotColor(): string {
+    switch (this.store.cloudSyncStateTone) {
+      case 'ok':
+        return '#16A34A';
+      case 'busy':
+        return '#2563EB';
+      case 'pending':
+        return '#D97706';
+      case 'error':
+        return '#DC2626';
+      default:
+        return '#9CA3AF';
+    }
+  }
+
+  @Builder
+  cloudSyncIntervalChip(label: string, minutes: number) {
+    Button({ type: ButtonType.Capsule }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(this.store.settings.normalizedCloudSyncIntervalMinutes() === minutes
+          ? Color.White : this.softButtonFg())
+    }
+    .height(32)
+    .padding({ left: 12, right: 12 })
+    .backgroundColor(this.store.settings.normalizedCloudSyncIntervalMinutes() === minutes
+      ? accentFill(this.dark()) : this.softButtonBg())
+    .enabled(!this.store.cloudSyncBusy)
+    .onClick(() => {
+      this.store.setCloudSyncInterval(minutes).catch(() => {});
+    })
   }
 
   private sectionTitleText(): string {
@@ -186,10 +267,13 @@ export struct SettingsView {
   private openSection(section: string): void {
     this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
       this.activeSection = section;
+      this.message = '';
       this.confirmLogoutSource = '';
       this.cloudPushConfirmVisible = false;
       this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
       this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
+      this.yktBaseUrlInput = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
+      this.yktSiteMessage = '';
     });
     if (section === 'reminders') {
       this.store.refreshNotificationStatus();
@@ -204,6 +288,7 @@ export struct SettingsView {
     if (this.activeSection.length > 0) {
       this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
         this.activeSection = '';
+        this.message = '';
         this.confirmLogoutSource = '';
         this.cloudPushConfirmVisible = false;
       });
@@ -244,6 +329,41 @@ export struct SettingsView {
     }
   }
 
+  private async chooseCloudAvatar(): Promise<void> {
+    try {
+      const options = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      options.fileSuffixFilters = ['图片|.png,.jpg,.jpeg,.webp'];
+      const documentPicker = new picker.DocumentViewPicker(getContext(this) as common.UIAbilityContext);
+      const uris = await documentPicker.select(options);
+      if (uris.length === 0) return;
+      const msg = await this.store.uploadCloudAvatarFromUri(uris[0]);
+      this.cloudAccountMessage = msg;
+      this.store.showToast('头像已更新');
+    } catch (error) {
+      this.cloudAccountMessage = `上传头像失败：${(error as Error).message}`;
+    }
+  }
+
+  @Builder
+  cloudPushCategoryChip(label: string, category: string) {
+    Button({ type: ButtonType.Capsule }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(normalizeCloudPushCategory(this.store.settings.cloudPushCategory) === category
+          ? Color.White : this.softButtonFg())
+    }
+    .height(32)
+    .padding({ left: 12, right: 12 })
+    .backgroundColor(normalizeCloudPushCategory(this.store.settings.cloudPushCategory) === category
+      ? accentFill(this.dark()) : this.softButtonBg())
+    .enabled(!this.store.cloudPushBusy)
+    .onClick(() => {
+      this.store.settings.cloudPushCategory = category;
+    })
+  }
+
   private async chooseWallpaper(): Promise<void> {
     try {
       const options = new picker.DocumentSelectOptions();
@@ -253,7 +373,7 @@ export struct SettingsView {
       const uris = await documentPicker.select(options);
       if (uris.length === 0) return;
       await this.store.chooseWallpaper(uris[0]);
-      this.message = '壁纸已保存';
+      this.message = '';
       this.store.showToast('壁纸已保存');
     } catch (error) {
       this.message = `选择壁纸失败：${(error as Error).message}`;
@@ -270,7 +390,7 @@ export struct SettingsView {
         const day = value.day ?? selected.getDate();
         const text = termDateText(year, month, day);
         if (!text || new Date(year, month, day).getDay() !== 1) {
-          this.message = '请选择学期第一周的星期一';
+          this.message = '';
           this.store.showToast('请选择学期第一周的星期一');
           return;
         }
@@ -404,22 +524,119 @@ export struct SettingsView {
     if (this.activeSection === 'appearance') {
       this.store.settings.wallpaperTransparency = this.wallpaperTransparencyDraft;
     }
-    this.message = '正在保存…';
     this.store.updateSettings().then((message: string) => {
-      this.message = message.length > 0 ? message : '设置已保存';
-      if (message.length === 0 && toastText.length > 0) {
-        this.store.showToast(toastText);
+      if (message.length > 0) {
+        this.message = message;
+      } else {
+        this.message = '';
+        this.store.showToast(toastText.length > 0 ? toastText : '设置已保存');
       }
     }).catch((error: Error) => {
       this.message = `保存设置失败：${error.message}`;
     });
   }
 
+  private openPortal(): void {
+    if (this.store.settings.enableZcstCampusServices) {
+      const migrated = migratePortalUrl(this.store.settings.portalUrl);
+      if (migrated.length > 0 && !migrated.startsWith('https://')) {
+        this.message = '';
+        this.store.showToast('请先填写 https:// 信息门户地址');
+        return;
+      }
+      this.store.settings.portalUrl = migrated;
+    } else {
+      const oaUrl = this.store.settings.schoolOaUrl.trim();
+      if (oaUrl.length === 0 || !isValidJwUrl(oaUrl)) {
+        this.message = '';
+        this.store.showToast('请先填写有效的学校门户地址（http:// 或 https://）');
+        return;
+      }
+      this.store.settings.schoolOaUrl = oaUrl;
+    }
+    this.store.updateSettings(false).then((err: string) => {
+      if (err.length > 0) {
+        this.message = err;
+        return;
+      }
+      this.message = '';
+      this.onOpenPortal();
+    }).catch((error: Error) => {
+      this.message = `保存信息门户地址失败：${error.message}`;
+    });
+  }
+
+  private applyYktBaseUrl(rawUrl: string): void {
+    if (this.yktSwitchBusy) {
+      return;
+    }
+    const prevUrl = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
+    this.yktSwitchBusy = true;
+    this.yktSiteMessage = '';
+    this.store.switchYktBaseUrl(rawUrl).then((err: string) => {
+      if (err.length > 0) {
+        this.yktSiteMessage = err;
+        return;
+      }
+      const nextUrl = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
+      this.yktBaseUrlInput = nextUrl;
+      if (prevUrl !== nextUrl) {
+        clearSourceCookies('ykt', prevUrl);
+        clearSourceCookies('ykt', nextUrl);
+        this.yktSiteMessage = `已切换为${yktSiteTitle(nextUrl)}，请重新登录雨课堂`;
+      } else {
+        this.yktSiteMessage = `当前站点：${yktSiteTitle(nextUrl)}`;
+      }
+      this.store.showToast('雨课堂站点已应用');
+    }).catch((error: Error) => {
+      this.yktSiteMessage = `切换站点失败：${error.message}`;
+    }).finally(() => {
+      this.yktSwitchBusy = false;
+    });
+  }
+
+  private yktUniversityLabel(): string {
+    return this.store.settings.universityId > 0
+      ? `高校 ID：${this.store.settings.universityId}`
+      : '高校 ID：自动识别';
+  }
+
+  private termSelectYearOptions(): SelectOption[] {
+    const base: SelectOption[] = [{ value: '自动识别' }];
+    return base.concat(academicYearOptions());
+  }
+
+  private termYearSelectedIndex(): number {
+    if (this.store.settings.term <= 0) {
+      return 0;
+    }
+    const year = Math.floor(this.store.settings.term / 100);
+    return Math.max(1, Math.min(101, 2101 - year));
+  }
+
+  private probeKeepAlive(source: string): void {
+    if (this.keepAliveBusy) {
+      return;
+    }
+    this.keepAliveBusy = true;
+    const task = source === 'jw'
+      ? this.store.runJwKeepAlive(true)
+      : this.store.runPortalKeepAlive(true);
+    task.then((msg: string) => {
+      if (msg.length > 0) {
+        this.store.showToast(msg);
+      }
+    }).catch(() => {
+    }).finally(() => {
+      this.keepAliveBusy = false;
+    });
+  }
+
   private goToJwImport(): void {
     const url = this.store.settings.jwUrl.trim();
-    if (url.length === 0 || !url.startsWith('https://')) {
-      this.message = '请先填写以 https:// 开头的正方教务登录页地址';
-      this.store.showToast('请先填写 https:// 教务地址');
+    if (url.length === 0 || !isValidJwUrl(url)) {
+      this.message = '';
+      this.store.showToast('请先填写有效的教务地址（http:// 或 https://）');
       return;
     }
     this.store.updateSettings().then((err: string) => {
@@ -427,6 +644,7 @@ export struct SettingsView {
         this.message = err;
         return;
       }
+      this.message = '';
       this.store.selectNavigation('timetable');
       this.store.showToast('请在课表页点击“导入”登录教务');
     }).catch((error: Error) => {
@@ -576,7 +794,9 @@ export struct SettingsView {
         return;
       }
       this.confirmLogoutSource = '';
-      if (source !== 'jw') {
+      if (source === 'ykt') {
+        clearSourceCookies('ykt', this.store.settings.yktBaseUrl);
+      } else if (source !== 'jw') {
         clearSourceCookies(source);
       }
       this.store.logout(source).then(() => {
@@ -609,9 +829,11 @@ export struct SettingsView {
           Text(description)
             .fontSize(11)
             .fontColor(this.hintTextColor())
-          Text(`账密：${this.store.hasCredential(source) ? '已保存' : '未保存'} · Cookie：${this.store.hasSession(source) ? '已保存' : '未保存'}`)
-            .fontSize(10)
-            .fontColor(this.hintTextColor())
+          if (this.store.hasCredential(source)) {
+            Text('已存账密')
+              .fontSize(10)
+              .fontColor(this.hintTextColor())
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -621,12 +843,56 @@ export struct SettingsView {
       .width('100%')
       .alignItems(VerticalAlign.Top)
 
-      if (source === 'jw') {
-        Text('填写学校正方教务的登录页 https 地址。保存后在课表页点“导入”或考试成绩页打开登录。')
+      if (source === 'ykt') {
+        Text(`雨课堂站点 · ${this.yktUniversityLabel()}`)
           .fontSize(11)
           .fontColor(this.hintTextColor())
-          .lineHeight(17)
           .width('100%')
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(YKT_BASE_URL_PRESETS, (preset: YktBaseUrlPreset) => {
+            this.presetChip(
+              preset.label,
+              normalizeYktBaseUrl(this.store.settings.yktBaseUrl) === preset.url,
+              () => this.applyYktBaseUrl(preset.url)
+            )
+          }, (preset: YktBaseUrlPreset) => preset.url)
+        }
+        .width('100%')
+        Row({ space: 8 }) {
+          TextInput({ text: this.yktBaseUrlInput, placeholder: 'https://changjiang.yuketang.cn' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(40)
+            .layoutWeight(1)
+            .enabled(!this.yktSwitchBusy)
+            .onChange((value: string) => this.yktBaseUrlInput = value)
+          Button({ type: ButtonType.Capsule }) {
+            Text(this.yktSwitchBusy ? '应用中…' : '应用站点')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .height(40)
+          .padding({ left: 14, right: 14 })
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.yktSwitchBusy)
+          .onClick(() => this.applyYktBaseUrl(this.yktBaseUrlInput))
+        }
+        .width('100%')
+        if (this.yktSiteMessage.length > 0) {
+          Text(this.yktSiteMessage)
+            .fontSize(11)
+            .fontColor(this.yktSiteMessage.indexOf('必须') >= 0 || this.yktSiteMessage.indexOf('失败') >= 0
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .lineHeight(17)
+            .width('100%')
+        }
+      }
+
+      if (source === 'jw') {
         TextInput({ text: this.store.settings.jwUrl, placeholder: 'https://jw.example.edu.cn/' })
           .fontColor(this.textColor())
           .placeholderColor(this.hintTextColor())
@@ -635,10 +901,115 @@ export struct SettingsView {
           .fontSize(12)
           .height(44)
           .onChange((value: string) => this.store.settings.jwUrl = value)
+        if (this.store.jwKeepAliveMessage.length > 0) {
+          Text(this.store.jwKeepAliveMessage)
+            .fontSize(11)
+            .fontColor(this.store.jwKeepAliveState === 'expired' || this.store.jwKeepAliveState === 'error'
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .width('100%')
+        }
+      }
+
+      if (source === 'water') {
+        Text('信息门户地址（留空默认）')
+          .fontSize(11)
+          .fontColor(this.hintTextColor())
+          .lineHeight(17)
+          .width('100%')
+        TextInput({ text: this.store.settings.portalUrl, placeholder: DEFAULT_PORTAL_URL })
+          .fontColor(this.textColor())
+          .placeholderColor(this.hintTextColor())
+          .backgroundColor(this.inputBackground())
+          .borderRadius(16)
+          .fontSize(12)
+          .height(44)
+          .onChange((value: string) => this.store.settings.portalUrl = value)
+        if (this.store.portalKeepAliveMessage.length > 0) {
+          Text(this.store.portalKeepAliveMessage)
+            .fontSize(11)
+            .fontColor(this.store.portalKeepAliveState === 'expired' || this.store.portalKeepAliveState === 'error'
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .width('100%')
+        }
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Capsule }) {
+            Text('打开信息门户')
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .layoutWeight(1)
+          .height(34)
+          .backgroundColor(this.softButtonBg())
+          .onClick(() => this.openPortal())
+          if (this.store.hasSession('water')) {
+            Button({ type: ButtonType.Capsule }) {
+              Text(this.keepAliveBusy ? '检测中…' : '立即检测保活')
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.softButtonFg())
+            }
+            .height(34)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.softButtonBg())
+            .enabled(!this.keepAliveBusy)
+            .onClick(() => this.probeKeepAlive('water'))
+          }
+        }
+        .width('100%')
       }
 
       Row({ space: 10 }) {
-        if (source === 'jw') {
+        if (source === 'ykt') {
+        Text(`雨课堂站点 · ${this.yktUniversityLabel()}`)
+          .fontSize(11)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        Flex({ wrap: FlexWrap.Wrap }) {
+          ForEach(YKT_BASE_URL_PRESETS, (preset: YktBaseUrlPreset) => {
+            this.presetChip(
+              preset.label,
+              normalizeYktBaseUrl(this.store.settings.yktBaseUrl) === preset.url,
+              () => this.applyYktBaseUrl(preset.url)
+            )
+          }, (preset: YktBaseUrlPreset) => preset.url)
+        }
+        .width('100%')
+        Row({ space: 8 }) {
+          TextInput({ text: this.yktBaseUrlInput, placeholder: 'https://changjiang.yuketang.cn' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(40)
+            .layoutWeight(1)
+            .enabled(!this.yktSwitchBusy)
+            .onChange((value: string) => this.yktBaseUrlInput = value)
+          Button({ type: ButtonType.Capsule }) {
+            Text(this.yktSwitchBusy ? '应用中…' : '应用站点')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .height(40)
+          .padding({ left: 14, right: 14 })
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.yktSwitchBusy)
+          .onClick(() => this.applyYktBaseUrl(this.yktBaseUrlInput))
+        }
+        .width('100%')
+        if (this.yktSiteMessage.length > 0) {
+          Text(this.yktSiteMessage)
+            .fontSize(11)
+            .fontColor(this.yktSiteMessage.indexOf('必须') >= 0 || this.yktSiteMessage.indexOf('失败') >= 0
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .lineHeight(17)
+            .width('100%')
+        }
+      }
+
+      if (source === 'jw') {
           Button({ type: ButtonType.Capsule }) {
             Text(this.store.hasSession('jw') ? '前往课表刷新' : '配置并去课表导入')
               .fontSize(12)
@@ -649,6 +1020,19 @@ export struct SettingsView {
           .height(40)
           .backgroundColor(this.softButtonBg())
           .onClick(() => this.goToJwImport())
+          if (this.store.hasSession('jw')) {
+            Button({ type: ButtonType.Capsule }) {
+              Text(this.keepAliveBusy ? '检测中…' : '立即检测保活')
+                .fontSize(11.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.softButtonFg())
+            }
+            .height(40)
+            .padding({ left: 12, right: 12 })
+            .backgroundColor(this.softButtonBg())
+            .enabled(!this.keepAliveBusy)
+            .onClick(() => this.probeKeepAlive('jw'))
+          }
         } else {
           Button({ type: ButtonType.Capsule }) {
             Text(this.store.hasSession(source) ? '重新登录' : '登录')
@@ -744,25 +1128,566 @@ export struct SettingsView {
     .width('100%')
   }
 
+  private currentDeviceDisplayLabel(): string {
+    const saved = this.store.settings.cloudAccountDeviceName.trim();
+    if (saved.length > 0 && saved !== '未知设备') {
+      return saved;
+    }
+    return detectCloudDeviceIdentity(
+      this.store.settings.cloudSyncDeviceId,
+      '',
+      this.store.currentVersion || '1.7'
+    ).deviceName;
+  }
+
   @Builder
   accountsSubpage() {
     Column({ space: 12 }) {
-      Column({ space: 10 }) {
-        this.cardHeading('个人资料', '用于侧边栏与设置页展示的自定义名称与学校学号信息。')
-        TextInput({ text: this.store.settings.customUserName, placeholder: '显示名称' })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .onChange((value: string) => this.store.settings.customUserName = value)
-        TextInput({ text: this.store.settings.customUserSubtitle, placeholder: '学校 / 学号' })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .onChange((value: string) => this.store.settings.customUserSubtitle = value)
+      Column({ space: 12 }) {
+        this.cardHeading('云账号与头像')
+
+        Row({ space: 12 }) {
+          if (this.store.cloudAvatarUri().length > 0) {
+            Image(this.store.cloudAvatarUri())
+              .width(56)
+              .height(56)
+              .borderRadius(28)
+              .objectFit(ImageFit.Cover)
+          } else {
+            Text(Array.from(this.store.displayUserName())[0] ?? '学')
+              .width(56)
+              .height(56)
+              .fontSize(20)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .textAlign(TextAlign.Center)
+              .linearGradient({ angle: 135, colors: [['#2B6BE6', 0], ['#5746CC', 1]] })
+              .borderRadius(28)
+          }
+
+          Column({ space: 6 }) {
+            Row({ space: 8 }) {
+              Text(this.store.displayUserName())
+                .fontSize(16)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .flexShrink(1)
+              if (this.store.isCloudAccountSignedIn()) {
+                Text(this.store.settings.cloudAccountRole || 'member')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.dark()))
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(999)
+                  .backgroundColor(accentSoftBg(this.dark()))
+              } else {
+                Text('未登录')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.hintTextColor())
+                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                  .borderRadius(999)
+                  .backgroundColor(this.inputBackground())
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            if (this.store.isCloudAccountSignedIn()) {
+              Text(`${(this.store.settings.cloudSyncUrl || DEFAULT_CLOUD_SERVER_URL).replace(/^https?:\/\//, '')} · ${this.currentDeviceDisplayLabel()}`)
+                .fontSize(11.5)
+                .fontColor(this.hintTextColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+
+            Row({ space: 8 }) {
+              Button({ type: ButtonType.Capsule }) {
+                Text('上传头像')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.softButtonFg())
+              }
+              .height(34)
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(this.softButtonBg())
+              .enabled(this.store.isCloudAccountSignedIn() && !this.store.cloudAccountBusy)
+              .opacity(this.store.isCloudAccountSignedIn() ? 1 : 0.55)
+              .onClick(() => { this.chooseCloudAvatar(); })
+
+              if (this.store.cloudAvatarUri().length > 0) {
+                Button({ type: ButtonType.Capsule }) {
+                  Text('恢复默认')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(overduePrimary(this.dark()))
+                }
+                .height(34)
+                .padding({ left: 12, right: 12 })
+                .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                .enabled(!this.store.cloudAccountBusy)
+                .onClick(() => {
+                  this.store.deleteCloudAvatar().then((msg: string) => {
+                    this.cloudAccountMessage = msg;
+                  }).catch((error: Error) => {
+                    this.cloudAccountMessage = `恢复默认头像失败：${error.message}`;
+                  });
+                })
+              }
+            }
+
+            if (!this.store.isCloudAccountSignedIn()) {
+              Text('登录后可同步头像与多端数据')
+                .fontSize(11)
+                .fontColor(this.hintTextColor())
+                .lineHeight(16)
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+
+        Divider()
+          .strokeWidth(0.5)
+          .color(borderHairline(this.dark()))
+          .opacity(0.7)
+
+        if (this.store.isCloudAccountSignedIn()) {
+          Row({ space: 10 }) {
+            this.softActionButton('生成 5 分钟配对码', !this.store.cloudAccountBusy, () => {
+              this.store.generateCloudPairCode().then((msg: string) => {
+                this.cloudAccountMessage = msg;
+              }).catch((error: Error) => {
+                this.cloudAccountMessage = `生成配对码失败：${error.message}`;
+              });
+            })
+            this.softActionButton(
+              this.cloudDevicesExpanded ? '收起设备管理' : '设备管理',
+              !this.store.cloudAccountBusy,
+              () => {
+                this.cloudDevicesExpanded = !this.cloudDevicesExpanded;
+                if (this.cloudDevicesExpanded) {
+                  this.cloudRenameInput = this.currentDeviceDisplayLabel();
+                  this.store.loadCloudDevices().catch(() => {});
+                }
+              }
+            )
+          }
+          .width('100%')
+
+          if (this.store.cloudPairCode.length > 0) {
+            Column({ space: 4 }) {
+              Text(`一次性配对码：${this.store.cloudPairCode}`)
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(accentPrimary(this.dark()))
+              Text('5 分钟有效，用于新设备免密登录')
+                .fontSize(11)
+                .fontColor(this.hintTextColor())
+            }
+            .width('100%')
+            .padding(12)
+            .borderRadius(14)
+            .backgroundColor(this.inputBackground())
+            .alignItems(HorizontalAlign.Start)
+          }
+
+          if (this.cloudDevicesExpanded) {
+            Column({ space: 8 }) {
+              Row({ space: 8 }) {
+                TextInput({ text: this.cloudRenameInput, placeholder: '重命名当前设备' })
+                  .fontColor(this.textColor())
+                  .placeholderColor(this.hintTextColor())
+                  .backgroundColor(this.inputBackground())
+                  .borderRadius(14)
+                  .fontSize(12)
+                  .height(38)
+                  .layoutWeight(1)
+                  .onChange((value: string) => this.cloudRenameInput = value)
+                Button({ type: ButtonType.Capsule }) {
+                  Text('重命名')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.softButtonFg())
+                }
+                .height(38)
+                .padding({ left: 14, right: 14 })
+                .backgroundColor(this.softButtonBg())
+                .enabled(!this.store.cloudAccountBusy && this.cloudRenameInput.trim().length > 0)
+                .onClick(() => {
+                  this.store.renameCloudDevice(this.store.settings.cloudSyncDeviceId, this.cloudRenameInput)
+                    .then((msg: string) => { this.cloudAccountMessage = msg; })
+                    .catch((error: Error) => { this.cloudAccountMessage = `重命名失败：${error.message}`; });
+                })
+              }
+              .width('100%')
+
+              ForEach(this.store.cloudAccountDevices, (device: CloudDeviceItem) => {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Row({ space: 6 }) {
+                      Text(device.deviceName || device.deviceId)
+                        .fontSize(13)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.textColor())
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      if (device.isCurrent) {
+                        Text('当前设备')
+                          .fontSize(10)
+                          .fontColor(accentPrimary(this.dark()))
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(999)
+                          .backgroundColor(accentSoftBg(this.dark()))
+                      }
+                      if (device.sseOnline) {
+                        Text('在线')
+                          .fontSize(10)
+                          .fontColor(successPrimary(this.dark()))
+                          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                          .borderRadius(999)
+                          .backgroundColor(this.dark() ? TodoColors.successSoftDark : TodoColors.successSoft)
+                      }
+                    }
+                    Text(`${device.platform || 'unknown'} · ${device.osInfo || '未知系统'} · v${device.appVersion || '-'}`)
+                      .fontSize(11)
+                      .fontColor(this.hintTextColor())
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  if (!device.isCurrent) {
+                    Button({ type: ButtonType.Capsule }) {
+                      Text('踢出')
+                        .fontSize(11)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(overduePrimary(this.dark()))
+                    }
+                    .height(30)
+                    .padding({ left: 10, right: 10 })
+                    .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+                    .enabled(!this.store.cloudAccountBusy)
+                    .onClick(() => {
+                      this.store.revokeCloudDevice(device.deviceId).then((msg: string) => {
+                        this.cloudAccountMessage = msg;
+                      }).catch((error: Error) => {
+                        this.cloudAccountMessage = `踢出失败：${error.message}`;
+                      });
+                    })
+                  }
+                }
+                .width('100%')
+                .padding(10)
+                .borderRadius(14)
+                .backgroundColor(this.inputBackground())
+              }, (device: CloudDeviceItem) => device.deviceId)
+            }
+            .width('100%')
+          }
+
+          Row({ space: 10 }) {
+            this.softActionButton(
+              this.cloudPasswordPanelExpanded ? '收起改密' : '修改密码',
+              !this.store.cloudAccountBusy,
+              () => {
+                this.cloudPasswordPanelExpanded = !this.cloudPasswordPanelExpanded;
+              }
+            )
+            Button({ type: ButtonType.Capsule }) {
+              Text('退出云账号')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(overduePrimary(this.dark()))
+            }
+            .layoutWeight(1)
+            .height(42)
+            .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+            .enabled(!this.store.cloudAccountBusy)
+            .onClick(() => {
+              this.store.logoutCloudAccount().then((msg: string) => {
+                this.cloudAccountMessage = msg;
+                this.cloudPasswordInput = '';
+                this.cloudCurrentPwdInput = '';
+                this.cloudNewPwdInput = '';
+                this.cloudDevicesExpanded = false;
+                this.cloudPasswordPanelExpanded = false;
+              }).catch((error: Error) => {
+                this.cloudAccountMessage = `退出失败：${error.message}`;
+              });
+            })
+          }
+          .width('100%')
+
+          if (this.cloudPasswordPanelExpanded) {
+            Column({ space: 8 }) {
+              TextInput({ text: this.cloudCurrentPwdInput, placeholder: '当前密码（旧令牌升级可留空）' })
+                .type(InputType.Password)
+                .fontColor(this.textColor())
+                .placeholderColor(this.hintTextColor())
+                .backgroundColor(this.inputBackground())
+                .borderRadius(14)
+                .fontSize(12)
+                .height(40)
+                .onChange((value: string) => this.cloudCurrentPwdInput = value)
+              TextInput({ text: this.cloudNewPwdInput, placeholder: '新密码（至少 6 位）' })
+                .type(InputType.Password)
+                .fontColor(this.textColor())
+                .placeholderColor(this.hintTextColor())
+                .backgroundColor(this.inputBackground())
+                .borderRadius(14)
+                .fontSize(12)
+                .height(40)
+                .onChange((value: string) => this.cloudNewPwdInput = value)
+              Row({ space: 10 }) {
+                Text('同时吊销其他设备会话')
+                  .fontSize(12)
+                  .fontColor(this.textColor())
+                  .layoutWeight(1)
+                Toggle({ type: ToggleType.Switch, isOn: this.cloudRevokeOthers })
+                  .onChange((enabled: boolean) => this.cloudRevokeOthers = enabled)
+              }
+              .width('100%')
+              Button({ type: ButtonType.Capsule }) {
+                Text('确认修改密码')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+              }
+              .width('100%')
+              .height(40)
+              .backgroundColor(accentFill(this.dark()))
+              .enabled(!this.store.cloudAccountBusy && this.cloudNewPwdInput.length >= 6)
+              .onClick(() => {
+                this.store.changeCloudPassword(
+                  this.cloudCurrentPwdInput,
+                  this.cloudNewPwdInput,
+                  this.cloudRevokeOthers
+                ).then((msg: string) => {
+                  this.cloudAccountMessage = msg;
+                  if (msg.indexOf('失败') < 0) {
+                    this.cloudCurrentPwdInput = '';
+                    this.cloudNewPwdInput = '';
+                    this.cloudPasswordPanelExpanded = false;
+                  }
+                }).catch((error: Error) => {
+                  this.cloudAccountMessage = `修改密码失败：${error.message}`;
+                });
+              })
+            }
+            .width('100%')
+          }
+        } else if (this.store.cloudPendingRegistration !== null) {
+          Column({ space: 8 }) {
+            Text(`账号「${this.store.cloudPendingRegistration.username}」注册申请已提交`)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.textColor())
+            Text(`服务端：${this.store.cloudPendingRegistration.serverUrl} · 设备：${this.store.cloudPendingRegistration.deviceName || this.store.cloudPendingRegistration.deviceId}`)
+              .fontSize(11)
+              .fontColor(this.hintTextColor())
+            Text('等待审批，通过后自动登录')
+              .fontSize(11)
+              .fontColor(this.subTextColor())
+              .lineHeight(17)
+            Row({ space: 10 }) {
+              Button({ type: ButtonType.Capsule }) {
+                Text(this.store.cloudAccountBusy ? '查询中…' : '立即查询审批状态')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+              }
+              .layoutWeight(1)
+              .height(40)
+              .backgroundColor(accentFill(this.dark()))
+              .enabled(!this.store.cloudAccountBusy)
+              .onClick(() => {
+                this.store.checkPendingCloudRegistration(false).then((msg: string) => {
+                  this.cloudAccountMessage = msg;
+                }).catch((error: Error) => {
+                  this.cloudAccountMessage = `查询失败：${error.message}`;
+                });
+              })
+
+              Button({ type: ButtonType.Capsule }) {
+                Text('取消申请')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(overduePrimary(this.dark()))
+              }
+              .height(40)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+              .enabled(!this.store.cloudAccountBusy)
+              .onClick(() => {
+                this.store.cancelPendingCloudRegistration().then(() => {
+                  this.cloudAccountMessage = '已取消待审批申请';
+                }).catch(() => {});
+              })
+            }
+            .width('100%')
+          }
+          .width('100%')
+        } else {
+          Text('云服务地址')
+            .fontSize(12)
+            .fontColor(this.hintTextColor())
+            .width('100%')
+          TextInput({ text: this.cloudServerUrlInput, placeholder: DEFAULT_CLOUD_SERVER_URL })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(42)
+            .enabled(!this.store.cloudAccountBusy)
+            .onChange((value: string) => this.cloudServerUrlInput = value)
+
+          Row({ space: 8 }) {
+            this.presetChip('账密登录', this.cloudAuthMode === 'login', () => { this.cloudAuthMode = 'login'; })
+            this.presetChip('注册申请', this.cloudAuthMode === 'register', () => { this.cloudAuthMode = 'register'; })
+            this.presetChip('配对码接入', this.cloudAuthMode === 'pair', () => { this.cloudAuthMode = 'pair'; })
+          }
+          .width('100%')
+
+          if (this.cloudAuthMode === 'pair') {
+            TextInput({ text: this.cloudPairCodeInput, placeholder: '输入其他设备生成的 5 分钟配对码' })
+              .fontColor(this.textColor())
+              .placeholderColor(this.hintTextColor())
+              .backgroundColor(this.inputBackground())
+              .borderRadius(16)
+              .fontSize(12)
+              .height(42)
+              .enabled(!this.store.cloudAccountBusy)
+              .onChange((value: string) => this.cloudPairCodeInput = value)
+            Button({ type: ButtonType.Capsule }) {
+              Text(this.store.cloudAccountBusy ? '接入中…' : '使用配对码接入')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+            }
+            .width('100%')
+            .height(42)
+            .backgroundColor(accentFill(this.dark()))
+            .enabled(!this.store.cloudAccountBusy && this.cloudPairCodeInput.trim().length > 0)
+            .onClick(() => {
+              this.store.exchangeCloudPairCode(this.cloudServerUrlInput, this.cloudPairCodeInput)
+                .then((msg: string) => {
+                  this.cloudAccountMessage = msg;
+                  if (this.store.isCloudAccountSignedIn()) {
+                    this.cloudPairCodeInput = '';
+                  }
+                }).catch((error: Error) => {
+                  this.cloudAccountMessage = `配对失败：${error.message}`;
+                });
+            })
+          } else {
+            TextInput({ text: this.cloudUsernameInput, placeholder: '用户名' })
+              .fontColor(this.textColor())
+              .placeholderColor(this.hintTextColor())
+              .backgroundColor(this.inputBackground())
+              .borderRadius(16)
+              .fontSize(12)
+              .height(42)
+              .enabled(!this.store.cloudAccountBusy)
+              .onChange((value: string) => this.cloudUsernameInput = value)
+            TextInput({ text: this.cloudPasswordInput, placeholder: this.cloudAuthMode === 'register' ? '密码（至少 6 位）' : '密码' })
+              .type(InputType.Password)
+              .fontColor(this.textColor())
+              .placeholderColor(this.hintTextColor())
+              .backgroundColor(this.inputBackground())
+              .borderRadius(16)
+              .fontSize(12)
+              .height(42)
+              .enabled(!this.store.cloudAccountBusy)
+              .onChange((value: string) => this.cloudPasswordInput = value)
+
+            if (this.cloudAuthMode === 'register') {
+              TextInput({ text: this.cloudDisplayNameInput, placeholder: '显示昵称（可选）' })
+                .fontColor(this.textColor())
+                .placeholderColor(this.hintTextColor())
+                .backgroundColor(this.inputBackground())
+                .borderRadius(16)
+                .fontSize(12)
+                .height(42)
+                .enabled(!this.store.cloudAccountBusy)
+                .onChange((value: string) => this.cloudDisplayNameInput = value)
+              TextInput({ text: this.cloudRegisterNoteInput, placeholder: '申请备注（管理员审批可见，可选）' })
+                .fontColor(this.textColor())
+                .placeholderColor(this.hintTextColor())
+                .backgroundColor(this.inputBackground())
+                .borderRadius(16)
+                .fontSize(12)
+                .height(42)
+                .enabled(!this.store.cloudAccountBusy)
+                .onChange((value: string) => this.cloudRegisterNoteInput = value)
+
+              Button({ type: ButtonType.Capsule }) {
+                Text(this.store.cloudAccountBusy ? '提交中…' : '提交注册申请')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+              }
+              .width('100%')
+              .height(42)
+              .backgroundColor(accentFill(this.dark()))
+              .enabled(!this.store.cloudAccountBusy)
+              .onClick(() => {
+                this.store.registerCloudAccount(
+                  this.cloudServerUrlInput,
+                  this.cloudUsernameInput,
+                  this.cloudPasswordInput,
+                  this.cloudDisplayNameInput,
+                  this.cloudRegisterNoteInput
+                ).then((msg: string) => {
+                  this.cloudAccountMessage = msg;
+                  if (this.store.isCloudAccountSignedIn() || this.store.cloudPendingRegistration !== null) {
+                    this.cloudPasswordInput = '';
+                  }
+                }).catch((error: Error) => {
+                  this.cloudAccountMessage = `注册失败：${error.message}`;
+                });
+              })
+            } else {
+              Button({ type: ButtonType.Capsule }) {
+                Text(this.store.cloudAccountBusy ? '登录中…' : '登录云账号')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(Color.White)
+              }
+              .width('100%')
+              .height(42)
+              .backgroundColor(accentFill(this.dark()))
+              .enabled(!this.store.cloudAccountBusy)
+              .onClick(() => {
+                this.store.loginCloudAccount(
+                  this.cloudServerUrlInput,
+                  this.cloudUsernameInput,
+                  this.cloudPasswordInput
+                ).then((msg: string) => {
+                  this.cloudAccountMessage = msg;
+                  if (this.store.isCloudAccountSignedIn()) {
+                    this.cloudPasswordInput = '';
+                  }
+                }).catch((error: Error) => {
+                  this.cloudAccountMessage = `登录失败：${error.message}`;
+                });
+              })
+            }
+          }
+        }
+
+        if (this.cloudAccountMessage.length > 0 || this.store.cloudAccountStatus.length > 0) {
+          Text(this.cloudAccountMessage.length > 0 ? this.cloudAccountMessage : this.store.cloudAccountStatus)
+            .fontSize(11)
+            .fontColor((this.cloudAccountMessage || this.store.cloudAccountStatus).indexOf('失败') >= 0
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .lineHeight(18)
+            .width('100%')
+        }
       }
       .width('100%')
       .padding(16)
@@ -775,16 +1700,50 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 6 }) {
-        this.cardHeading('学习与校园平台', '所有平台登录均为可选项，无需登录即可使用本地待办、本地课表与提醒功能。默认通过官方页面登录并保存加密会话，也可在登录页使用账密或 Cookie 登录。')
+        this.cardHeading('学习与校园平台')
       }
       .width('100%')
       .padding({ left: 4, right: 4, top: 4 })
 
-      this.accountCard('ykt', '长江雨课堂', '课程作业、考试进度与公告', '雨')
-      this.accountCard('chaoxing', '学习通（超星）', '作业、考试与课程未完成任务点', '通')
-      this.accountCard('pigai', '批改网（句酷）', '未完成作文', '批')
-      this.accountCard('jw', '正方教务系统', '课表导入、考试安排与成绩查询', '教')
-      this.accountCard('water', '学校统一认证', '宿舍水费账单与统一认证会话', '水')
+      this.accountCard('ykt', yktSiteTitle(this.store.settings.yktBaseUrl), '课程作业、考试进度与公告', '雨')
+      if (this.store.settings.enableChaoxing) {
+        this.accountCard('chaoxing', '学习通（超星）', '作业、考试与课程未完成任务点', '通')
+      }
+      if (this.store.settings.enablePigai) {
+        this.accountCard('pigai', '批改网（句酷）', '未完成作文', '批')
+      }
+      if (this.store.settings.enableJwAcademic) {
+        this.accountCard('jw', '正方教务系统', '课表导入、考试安排与成绩查询', '教')
+      }
+      if (this.store.settings.enableZcstCampusServices) {
+        this.accountCard('water', '信息门户与统一认证', '信息门户、宿舍水费与统一认证共享会话', '门')
+      } else {
+        Column({ space: 10 }) {
+          this.cardHeading('学校信息门户', '配置本校信息门户或 OA 网页地址后可在侧栏快捷打开')
+          TextInput({ text: this.store.settings.schoolOaUrl, placeholder: 'https://portal.example.edu.cn' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(44)
+            .onChange((value: string) => this.store.settings.schoolOaUrl = value)
+          Row({ space: 10 }) {
+            this.softActionButton('保存地址', true, () => this.saveSettings('门户地址已保存'))
+            this.softActionButton('打开信息门户', this.store.settings.schoolOaUrl.trim().length > 0, () => this.openPortal())
+          }
+          .width('100%')
+        }
+        .width('100%')
+        .padding(16)
+        .alignItems(HorizontalAlign.Start)
+        .borderWidth(this.immersive() ? 0.75 : 0)
+        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        .borderRadius(20)
+        .backgroundColor(this.cardBackground())
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+        .systemMaterial(this.cardMat())
+      }
     }
     .width('100%')
   }
@@ -799,7 +1758,7 @@ export struct SettingsView {
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.textColor())
-            Text('开启后卡片、悬浮底栏与抽屉呈现实时磨砂透光质感；关闭后切为高对比度纯净不透明实底')
+            Text('实时磨砂透光，关闭后切为高对比纯色')
               .fontSize(12)
               .fontColor(this.subTextColor())
               .lineHeight(18)
@@ -810,8 +1769,8 @@ export struct SettingsView {
           Toggle({ type: ToggleType.Switch, isOn: this.store.settings.immersiveGlassEnabled })
             .onChange((value: boolean) => {
               this.store.setImmersiveGlass(value).then((err: string) => {
+                this.message = '';
                 if (err.length > 0) {
-                  this.message = err;
                   this.store.showToast(err);
                 } else {
                   this.store.showToast(value ? '已开启沉浸光感材质' : '已切换为纯净高对比模式');
@@ -820,11 +1779,6 @@ export struct SettingsView {
             })
         }
         .width('100%')
-
-        Text(immersiveHardwareHint())
-          .fontSize(11)
-          .fontColor(this.hintTextColor())
-          .width('100%')
       }
       .width('100%')
       .padding(16)
@@ -836,7 +1790,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('主题模式', '选择应用界面的明暗外观，实时生效。')
+        this.cardHeading('主题模式')
         Row({ space: 4 }) {
           ForEach(['浅色', '深色', '跟随系统'], (label: string, index: number) => {
             Button({ type: ButtonType.Capsule }) {
@@ -876,12 +1830,12 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('自定义壁纸', '设置应用全局背景壁纸并调节透明度。')
+        this.cardHeading('自定义壁纸')
         Row({ space: 10 }) {
           this.softActionButton('选择壁纸', true, () => { this.chooseWallpaper(); })
           this.softActionButton('清除壁纸', this.store.wallpaperUri().length > 0, () => {
             this.store.clearWallpaper().then(() => {
-              this.message = '壁纸已清除';
+              this.message = '';
               this.store.showToast('壁纸已清除');
             }).catch((error: Error) => {
               this.message = `清除壁纸失败：${error.message}`;
@@ -923,11 +1877,112 @@ export struct SettingsView {
   academicSubpage() {
     Column({ space: 12 }) {
       Column({ space: 12 }) {
-        this.cardHeading('学期设置', '当前课表所属学年、学期及第一周周一日期。')
+        this.cardHeading('校园模式与功能模块', '按本校需求开启或隐藏平台与工具入口')
         Row({ space: 8 }) {
-          Select(academicYearOptions())
-            .value(`${Math.floor(this.store.settings.term / 100)}–${Math.floor(this.store.settings.term / 100) + 1}`)
-            .selected(2100 - Math.floor(this.store.settings.term / 100))
+          this.presetChip('通用高校模式', this.store.settings.campusProfile !== 'zcst', () => {
+            this.store.applyCampusProfile('general').then((err: string) => {
+              if (err.length > 0) {
+                this.message = err;
+              } else {
+                this.store.showToast('已切换为通用高校模式');
+              }
+            });
+          })
+          this.presetChip('珠科（ZCST）模式', this.store.settings.campusProfile === 'zcst', () => {
+            this.store.applyCampusProfile('zcst').then((err: string) => {
+              if (err.length > 0) {
+                this.message = err;
+              } else {
+                this.store.showToast('已切换为珠科模式');
+              }
+            });
+          })
+        }
+        .width('100%')
+
+        Row() {
+          Text('学习通（超星）')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enableChaoxing })
+            .onChange((value: boolean) => {
+              this.store.settings.enableChaoxing = value;
+              this.saveSettings();
+            })
+        }
+        .width('100%')
+
+        Row() {
+          Text('批改网（句酷）')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enablePigai })
+            .onChange((value: boolean) => {
+              this.store.settings.enablePigai = value;
+              this.saveSettings();
+            })
+        }
+        .width('100%')
+
+        Row() {
+          Text('正方教务与考试成绩')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enableJwAcademic })
+            .onChange((value: boolean) => {
+              this.store.settings.enableJwAcademic = value;
+              this.saveSettings();
+            })
+        }
+        .width('100%')
+
+        Row() {
+          Text('宿舍水电费查询')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enableUtilityModule })
+            .onChange((value: boolean) => {
+              this.store.settings.enableUtilityModule = value;
+              this.saveSettings();
+            })
+        }
+        .width('100%')
+
+        Row() {
+          Text('珠科统一认证与信息门户')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.enableZcstCampusServices })
+            .onChange((value: boolean) => {
+              this.store.settings.enableZcstCampusServices = value;
+              this.saveSettings();
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(16)
+      .alignItems(HorizontalAlign.Start)
+      .borderWidth(this.immersive() ? 0.75 : 0)
+      .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+      .borderRadius(20)
+      .backgroundColor(this.cardBackground())
+      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+      .systemMaterial(this.cardMat())
+
+      Column({ space: 12 }) {
+        this.cardHeading('学期设置')
+        Row({ space: 8 }) {
+          Select(this.termSelectYearOptions())
+            .value(this.store.settings.term <= 0
+              ? '自动识别'
+              : `${Math.floor(this.store.settings.term / 100)}–${Math.floor(this.store.settings.term / 100) + 1}`)
+            .selected(this.termYearSelectedIndex())
             .fontColor(this.textColor())
             .selectedOptionFontColor(accentPrimary(this.dark()))
             .optionFontColor(this.textColor())
@@ -935,26 +1990,42 @@ export struct SettingsView {
             .menuBackgroundBlurStyle(cardBlur(this.immersive()))
             .layoutWeight(1)
             .onSelect((index: number) => {
-              this.store.settings.term = (2100 - index) * 100 +
-                Math.max(1, Math.min(3, this.store.settings.term % 100));
+              if (index <= 0) {
+                this.store.settings.term = 0;
+                this.saveSettings('已设为自动识别当前学期');
+                return;
+              }
+              const sem = this.store.settings.term > 0
+                ? Math.max(1, Math.min(3, this.store.settings.term % 100)) : 1;
+              this.store.settings.term = (2101 - index) * 100 + sem;
               this.saveSettings('学年已更新');
             })
-          Select([{ value: '第 1 学期' }, { value: '第 2 学期' }, { value: '第 3 学期' }])
-            .value(`第 ${Math.max(1, Math.min(3, this.store.settings.term % 100))} 学期`)
-            .selected(Math.max(0, Math.min(2, this.store.settings.term % 100 - 1)))
-            .fontColor(this.textColor())
-            .selectedOptionFontColor(accentPrimary(this.dark()))
-            .optionFontColor(this.textColor())
-            .menuBackgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
-            .menuBackgroundBlurStyle(cardBlur(this.immersive()))
-            .onSelect((index: number) => {
-              this.store.settings.term = Math.floor(this.store.settings.term / 100) * 100 + index + 1;
-              this.saveSettings('学期已更新');
-            })
+          if (this.store.settings.term > 0) {
+            Select([{ value: '第 1 学期' }, { value: '第 2 学期' }, { value: '第 3 学期' }])
+              .value(`第 ${Math.max(1, Math.min(3, this.store.settings.term % 100))} 学期`)
+              .selected(Math.max(0, Math.min(2, this.store.settings.term % 100 - 1)))
+              .fontColor(this.textColor())
+              .selectedOptionFontColor(accentPrimary(this.dark()))
+              .optionFontColor(this.textColor())
+              .menuBackgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
+              .menuBackgroundBlurStyle(cardBlur(this.immersive()))
+              .onSelect((index: number) => {
+                this.store.settings.term = Math.floor(this.store.settings.term / 100) * 100 + index + 1;
+                this.saveSettings('学期已更新');
+              })
+          }
         }
         .width('100%')
 
-        Text('学期第一周周一，用于计算当前周、今日课程和本学期水费。')
+        Row({ space: 8 }) {
+          this.presetChip('自动识别学期', this.store.settings.term <= 0, () => {
+            this.store.settings.term = 0;
+            this.saveSettings('已设为自动识别当前学期');
+          })
+        }
+        .width('100%')
+
+        Text('第一周周一')
           .fontSize(11)
           .fontColor(this.hintTextColor())
           .lineHeight(17)
@@ -982,7 +2053,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('自动同步间隔', '前台及系统后台调度同步（分钟，0 表示关闭，其余为 5–1440，后台最短 20 分钟）。')
+        this.cardHeading('自动同步间隔', '同步间隔（分钟，0 为关闭）')
         Flex({ wrap: FlexWrap.Wrap }) {
           this.presetChip('关闭', this.store.settings.autoRefreshMinutes === 0, () => {
             this.store.settings.autoRefreshMinutes = 0;
@@ -1031,7 +2102,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('待办列表偏好', '控制作业视图的隐藏、分组与排序方式。')
+        this.cardHeading('待办列表偏好')
         Row() {
           Text('隐藏本地已勾选作业')
             .fontSize(13)
@@ -1050,8 +2121,8 @@ export struct SettingsView {
             .fontSize(13)
             .fontColor(this.textColor())
           Blank()
-          Select([{ value: '不分组' }, { value: '按来源' }, { value: '按课程' }, { value: '按优先程度' }])
-            .value(['不分组', '按来源', '按课程', '按优先程度'][this.store.settings.listGroupModeIndex])
+          Select([{ value: '不分组' }, { value: '按来源' }, { value: '按课程' }, { value: '按优先级' }])
+            .value(['不分组', '按来源', '按课程', '按优先级'][this.store.settings.listGroupModeIndex])
             .fontColor(this.textColor())
             .selectedOptionFontColor(accentPrimary(this.dark()))
             .optionFontColor(this.textColor())
@@ -1135,11 +2206,8 @@ export struct SettingsView {
               this.liveViewHint = '正在启动课前样式预览…';
               this.store.previewCourseLiveView('upcoming').then((message: string) => {
                 this.liveViewHint = message;
-                this.message = message;
               }).catch((error: Error) => {
-                const errText = `实况窗预览失败：${error.message}`;
-                this.liveViewHint = errText;
-                this.message = errText;
+                this.liveViewHint = `实况窗预览失败：${error.message}`;
               });
             })
 
@@ -1156,11 +2224,8 @@ export struct SettingsView {
               this.liveViewHint = '正在启动课中样式预览…';
               this.store.previewCourseLiveView('current').then((message: string) => {
                 this.liveViewHint = message;
-                this.message = message;
               }).catch((error: Error) => {
-                const errText = `实况窗预览失败：${error.message}`;
-                this.liveViewHint = errText;
-                this.message = errText;
+                this.liveViewHint = `实况窗预览失败：${error.message}`;
               });
             })
         }
@@ -1179,15 +2244,12 @@ export struct SettingsView {
             this.liveViewHint = '正在结束实况窗预览…';
             this.store.stopCourseLiveViewPreview().then((message: string) => {
               this.liveViewHint = message;
-              this.message = message;
             }).catch((error: Error) => {
-              const errText = `结束实况窗预览失败：${error.message}`;
-              this.liveViewHint = errText;
-              this.message = errText;
+              this.liveViewHint = `结束实况窗预览失败：${error.message}`;
             });
           })
 
-        if (this.liveViewHint.length > 0) {
+        if (this.liveViewHint.length > 0 && this.liveViewHint !== this.store.liveViewStatus) {
           Text(this.liveViewHint)
             .fontSize(11)
             .fontColor(this.liveViewHint.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
@@ -1206,7 +2268,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('上课与待办提醒', '课前提醒提前量支持快捷预设或自定义分钟数。')
+        this.cardHeading('上课与待办提醒')
         Text('上课提醒提前量（分钟，0 表示关闭）')
           .fontSize(12)
           .fontColor(this.hintTextColor())
@@ -1241,7 +2303,7 @@ export struct SettingsView {
           .type(InputType.Number)
           .onChange((value: string) => this.store.settings.classReminderMinutes = Number(value) || 0)
 
-        Text('上课前提醒由云端通过华为 Push Kit 发送；课程实况窗仍由本机维护。')
+        Text('开启云推送后，后台也可发送课前提醒与实况窗更新。')
           .fontSize(11)
           .fontColor(this.hintTextColor())
           .lineHeight(17)
@@ -1342,13 +2404,7 @@ export struct SettingsView {
         }
         .width('100%')
 
-        if (this.store.notificationEnabled) {
-          Text('系统通知已开启，云端可通过华为 Push Kit 发送提醒。')
-            .fontSize(11)
-            .fontColor(accentPrimary(this.dark()))
-            .lineHeight(18)
-            .width('100%')
-        } else {
+        if (!this.store.notificationEnabled) {
           Button({ type: ButtonType.Capsule }) {
             Text('开启系统通知')
               .fontSize(13)
@@ -1416,7 +2472,7 @@ export struct SettingsView {
           .height(42)
           .backgroundColor(this.softButtonBg())
           .onClick(() => this.copyPush())
-          Text('仅用于 AGC 调试测试，请勿分享给他人。只有主动启用云推送时才会上传到下方配置的服务端。')
+          Text('仅用于 AGC 调试，请勿分享')
             .fontSize(11)
             .fontColor(this.hintTextColor())
             .lineHeight(18)
@@ -1444,9 +2500,9 @@ export struct SettingsView {
       Column({ space: 10 }) {
         this.cardHeading(
           '云端事项与课程通知',
-          '启用后，应用会把 Push Token、平台 Cookie、课表、待办、完成状态和提醒规则上传到你指定的 HTTPS 服务端，由服务端通过华为 Push Kit 发送作业、截止、逾期、上课及水电提醒。账密不会上传。'
+          '通过自建或官方 HTTPS 服务推送后台提醒与实况窗'
         )
-        TextInput({ text: this.store.settings.cloudPushUrl, placeholder: 'https://push.example.com' })
+        TextInput({ text: this.store.settings.cloudPushUrl, placeholder: 'https://sync.pigeon-lin.top（或自建地址）' })
           .fontColor(this.textColor())
           .placeholderColor(this.hintTextColor())
           .backgroundColor(this.inputBackground())
@@ -1467,7 +2523,81 @@ export struct SettingsView {
           .enabled(!this.store.settings.cloudPushEnabled && !this.store.cloudPushBusy)
           .onChange((value: string) => this.store.cloudPushApiKey = value)
 
+        if (this.store.isCloudAccountSignedIn() && !this.store.settings.cloudPushEnabled) {
+          Button({ type: ButtonType.Capsule }) {
+            Text('填入当前云账号服务与令牌')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .width('100%')
+          .height(36)
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.store.cloudPushBusy)
+          .onClick(() => {
+            this.store.useCloudAccountForPush();
+            this.pushMessage = '已填入当前云账号服务地址与令牌';
+          })
+        }
+
+        Text('推送类别（pushCategory）')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          this.cloudPushCategoryChip('自动', 'auto')
+          this.cloudPushCategoryChip('华为直连', 'huawei_direct')
+          this.cloudPushCategoryChip('华为中继', 'huawei_relay')
+          this.cloudPushCategoryChip('仅 SSE', 'sse_only')
+          this.cloudPushCategoryChip('Webhook', 'webhook')
+          this.cloudPushCategoryChip('Android 拉取', 'android_pull')
+        }
+        .width('100%')
+
+        TextInput({ text: this.store.settings.cloudPushProfile, placeholder: '华为推送配置（可选，如 release / debug，留空默认）' })
+          .fontColor(this.textColor())
+          .placeholderColor(this.hintTextColor())
+          .backgroundColor(this.inputBackground())
+          .borderRadius(16)
+          .fontSize(12)
+          .height(40)
+          .enabled(!this.store.cloudPushBusy)
+          .onChange((value: string) => this.store.settings.cloudPushProfile = value)
+
         if (this.store.settings.cloudPushEnabled) {
+          Row({ space: 10 }) {
+            Text('允许服务端后台轮询推送')
+              .fontSize(12)
+              .fontColor(this.textColor())
+              .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.cloudPushPollingActive })
+              .enabled(!this.store.cloudPushBusy)
+              .onChange((enabled: boolean) => this.cloudPushPollingActive = enabled)
+          }
+          .width('100%')
+
+          Button({ type: ButtonType.Capsule }) {
+            Text('更新设备推送策略')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .width('100%')
+          .height(40)
+          .backgroundColor(accentFill(this.dark()))
+          .enabled(!this.store.cloudPushBusy)
+          .onClick(() => {
+            this.store.updateCloudPushSettings(
+              this.cloudPushPollingActive,
+              this.store.settings.cloudPushCategory,
+              this.store.settings.cloudPushProfile
+            ).then((message: string) => {
+              this.pushMessage = message;
+            }).catch((error: Error) => {
+              this.pushMessage = `更新策略失败：${error.message}`;
+            });
+          })
+
           Button({ type: ButtonType.Capsule }) {
             Text('停用云推送并删除服务端记录')
               .fontSize(13)
@@ -1553,19 +2683,13 @@ export struct SettingsView {
           })
         }
 
-        Text(this.store.cloudPushStatus)
+        Text(this.pushMessage.length > 0 ? this.pushMessage : this.store.cloudPushStatus)
           .fontSize(11)
-          .fontColor(this.store.cloudPushStatus.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : this.hintTextColor())
+          .fontColor((this.pushMessage.length > 0 ? this.pushMessage : this.store.cloudPushStatus).indexOf('失败') >= 0
+            ? overduePrimary(this.dark())
+            : (this.pushMessage.length > 0 ? accentPrimary(this.dark()) : this.hintTextColor()))
           .lineHeight(18)
           .width('100%')
-
-        if (this.pushMessage.length > 0) {
-          Text(this.pushMessage)
-            .fontSize(11)
-            .fontColor(this.pushMessage.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
-            .lineHeight(18)
-            .width('100%')
-        }
       }
       .width('100%')
       .padding(16)
@@ -1584,11 +2708,12 @@ export struct SettingsView {
   watchSubpage() {
     Column({ space: 12 }) {
       Column({ space: 10 }) {
-        this.cardHeading('GT6 手表伴随端', '通过 Wear Engine 同步今日课程与待办。手表完成事项只改变本地勾选状态，不会修改远端平台。')
-        Text(this.store.watchStatus)
+        this.cardHeading('GT6 手表伴随端', '通过 Wear Engine 同步今日课程与待办')
+        Text(this.watchMessage.length > 0 ? this.watchMessage : this.store.watchStatus)
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.store.watchStatus.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+          .fontColor((this.watchMessage.length > 0 ? this.watchMessage : this.store.watchStatus).indexOf('失败') >= 0
+            ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
           .lineHeight(18)
           .width('100%')
       }
@@ -1642,20 +2767,6 @@ export struct SettingsView {
         .backgroundColor(accentFill(this.dark()))
         .enabled(!this.store.watchBusy)
         .onClick(() => this.synchronizeWatch())
-
-        if (this.watchMessage.length > 0) {
-          Text(this.watchMessage)
-            .fontSize(11)
-            .fontColor(this.watchMessage.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
-            .lineHeight(18)
-            .width('100%')
-        }
-
-        Text('需先在 AGC 申请 Wear Engine，并配置 module.json5 的 client_id。手表“连接”页还需填写手机端证书指纹。同步内容仅包含课程、待办标题和截止时间，不包含 Cookie 或账号密码。')
-          .fontSize(11)
-          .fontColor(this.hintTextColor())
-          .lineHeight(18)
-          .width('100%')
       }
       .width('100%')
       .padding(16)
@@ -1674,9 +2785,282 @@ export struct SettingsView {
   aboutSubpage() {
     Column({ space: 12 }) {
       Column({ space: 10 }) {
+        Row({ space: 10 }) {
+          Column({ space: 4 }) {
+            Row({ space: 8 }) {
+              Text('自建事项云同步')
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.textColor())
+              Row({ space: 5 }) {
+                Circle({ width: 7, height: 7 })
+                  .fill(this.cloudSyncDotColor())
+                Text(this.store.cloudSyncStateLabel)
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.textColor())
+              }
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .borderRadius(999)
+              .backgroundColor(this.softButtonBg())
+            }
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncEnabled })
+            .enabled(!this.store.cloudSyncBusy)
+            .onChange((enabled: boolean) => {
+              this.store.setCloudSyncEnabled(enabled).catch((error: Error) => {
+                this.cloudSyncMessage = `切换云同步失败：${error.message}`;
+              });
+            })
+        }
+        .width('100%')
+
+        Text('同步服务地址')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        TextInput({ text: this.store.settings.cloudSyncUrl, placeholder: DEFAULT_CLOUD_SERVER_URL })
+          .fontColor(this.textColor())
+          .placeholderColor(this.hintTextColor())
+          .backgroundColor(this.inputBackground())
+          .borderRadius(16)
+          .fontSize(12)
+          .height(44)
+          .enabled(!this.store.cloudSyncBusy)
+          .onChange((value: string) => this.store.settings.cloudSyncUrl = value)
+
+        if (this.store.settings.cloudSyncUrl.trim().length === 0) {
+          Button({ type: ButtonType.Capsule }) {
+            Text('填入官方默认地址 (sync.pigeon-lin.top)')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .height(32)
+          .padding({ left: 12, right: 12 })
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.store.cloudSyncBusy)
+          .onClick(() => {
+            this.store.settings.cloudSyncUrl = DEFAULT_CLOUD_SERVER_URL;
+          })
+        }
+
+        Text('同步 Token（至少 32 位）')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        TextInput({ text: this.store.cloudSyncToken, placeholder: '粘贴服务端 SYNC_TOKEN' })
+          .type(InputType.Password)
+          .fontColor(this.textColor())
+          .placeholderColor(this.hintTextColor())
+          .backgroundColor(this.inputBackground())
+          .borderRadius(16)
+          .fontSize(12)
+          .height(44)
+          .enabled(!this.store.cloudSyncBusy)
+          .onChange((value: string) => this.store.cloudSyncToken = value)
+
+        Text('定期同步间隔')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          this.cloudSyncIntervalChip('关闭', 0)
+          this.cloudSyncIntervalChip('1 分钟', 1)
+          this.cloudSyncIntervalChip('5 分钟', 5)
+          this.cloudSyncIntervalChip('15 分钟', 15)
+          this.cloudSyncIntervalChip('30 分钟', 30)
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('自建待办与状态')
+              .fontSize(12)
+              .fontColor(this.textColor())
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncManualTodos })
+            .enabled(!this.store.cloudSyncBusy)
+            .onChange((enabled: boolean) => {
+              this.store.setCloudSyncScope(enabled, this.store.settings.cloudSyncPeriodSchedules).catch(() => {});
+            })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('课程时间表与开学日')
+              .fontSize(12)
+              .fontColor(this.textColor())
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncPeriodSchedules })
+            .enabled(!this.store.cloudSyncBusy)
+            .onChange((enabled: boolean) => {
+              this.store.setCloudSyncScope(this.store.settings.cloudSyncManualTodos, enabled, this.store.settings.cloudSyncOnNewItem).catch(() => {});
+            })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Column({ space: 2 }) {
+            Text('实时接收变更并立即同步')
+              .fontSize(12)
+              .fontColor(this.textColor())
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncOnNewItem })
+            .enabled(!this.store.cloudSyncBusy)
+            .onChange((enabled: boolean) => {
+              this.store.setCloudSyncScope(this.store.settings.cloudSyncManualTodos, this.store.settings.cloudSyncPeriodSchedules, enabled).catch(() => {});
+            })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          Button({ type: ButtonType.Capsule }) {
+            Text(this.store.cloudSyncBusy ? '同步中…' : '测试并保存')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+          }
+          .layoutWeight(1)
+          .height(42)
+          .backgroundColor(accentFill(this.dark()))
+          .enabled(!this.store.cloudSyncBusy)
+          .onClick(() => {
+            this.cloudSyncMessage = '';
+            this.store.saveAndTestCloudSync().then((result: string) => {
+              this.cloudSyncMessage = result;
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `保存失败：${error.message}`;
+            });
+          })
+
+          Button({ type: ButtonType.Capsule }) {
+            Text('立即同步')
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .layoutWeight(1)
+          .height(42)
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.store.cloudSyncBusy)
+          .onClick(() => {
+            this.cloudSyncMessage = '';
+            this.store.syncCloud(false).then((result: string) => {
+              this.cloudSyncMessage = result;
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `同步失败：${error.message}`;
+            });
+          })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          TextInput({ text: this.cloudSyncPairingInput, placeholder: '粘贴 utodo-sync://v1?... 快捷配对链接' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(40)
+            .layoutWeight(1)
+            .enabled(!this.store.cloudSyncBusy)
+            .onChange((value: string) => this.cloudSyncPairingInput = value)
+
+          Button({ type: ButtonType.Capsule }) {
+            Text('导入')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.softButtonFg())
+          }
+          .height(40)
+          .padding({ left: 14, right: 14 })
+          .backgroundColor(this.softButtonBg())
+          .enabled(!this.store.cloudSyncBusy && this.cloudSyncPairingInput.trim().length > 0)
+          .onClick(() => {
+            const raw = this.cloudSyncPairingInput;
+            this.store.importCloudSyncPairingUri(raw).then((result: string) => {
+              this.cloudSyncMessage = result;
+              if (result.indexOf('无效') < 0 && result.indexOf('失败') < 0) {
+                this.cloudSyncPairingInput = '';
+              }
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `导入失败：${error.message}`;
+            });
+          })
+        }
+        .width('100%')
+
+        Row({ space: 10 }) {
+          this.softActionButton('复制配对链接', !this.store.cloudSyncBusy, () => {
+            this.store.copyCloudSyncPairingUri().then((result: string) => {
+              this.cloudSyncMessage = result;
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `复制失败：${error.message}`;
+            });
+          })
+          this.softActionButton('重拉全量', !this.store.cloudSyncBusy, () => {
+            this.store.resetCloudSyncCursor().then((result: string) => {
+              this.cloudSyncMessage = result;
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `重拉失败：${error.message}`;
+            });
+          })
+          this.softActionButton('断开清空', !this.store.cloudSyncBusy, () => {
+            this.store.disconnectCloudSync().then((result: string) => {
+              this.cloudSyncMessage = result;
+            }).catch((error: Error) => {
+              this.cloudSyncMessage = `断开失败：${error.message}`;
+            });
+          })
+        }
+        .width('100%')
+
+        if (this.cloudSyncMessage.length > 0) {
+          Text(this.cloudSyncMessage)
+            .fontSize(11)
+            .fontColor(this.cloudSyncMessage.indexOf('失败') >= 0 || this.cloudSyncMessage.indexOf('无效') >= 0
+              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+            .lineHeight(18)
+            .width('100%')
+        } else if (this.store.cloudSyncStatus.length > 0 && this.store.cloudSyncStatus !== '未启用') {
+          Text(this.store.cloudSyncStatus)
+            .fontSize(11)
+            .fontColor(this.store.cloudSyncStatus.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : this.hintTextColor())
+            .lineHeight(18)
+            .width('100%')
+        } else if (this.store.cloudSyncMetaText.length > 0) {
+          Text(this.store.cloudSyncMetaText)
+            .fontSize(11)
+            .fontColor(this.hintTextColor())
+            .lineHeight(18)
+            .width('100%')
+        }
+      }
+      .width('100%')
+      .padding(16)
+      .alignItems(HorizontalAlign.Start)
+      .borderWidth(this.immersive() ? 0.75 : 0)
+      .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+      .borderRadius(20)
+      .backgroundColor(this.cardBackground())
+      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+      .systemMaterial(this.cardMat())
+
+      Column({ space: 10 }) {
         this.cardHeading(
           '数据备份',
-          '跨设备备份包含设置、待办、课表、成绩和水电费缓存，不包含 Cookie、账号密码或 Push Token。支持导入 Windows/Android 的非敏感 JSON 备份，加密会话会安全跳过。'
+          '脱敏导入/导出（不含密码与 Cookie）'
         )
         Row({ space: 10 }) {
           Button({ type: ButtonType.Capsule }) {
@@ -1736,7 +3120,7 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 10 }) {
-        this.cardHeading('使用帮助', '了解学期设置、平台登录和课表导入。')
+        this.cardHeading('使用帮助', '5 步了解平台绑定、课表水电、全站搜索、信息门户与三端云同步')
         Row() {
           this.softActionButton('打开新手引导', true, () => this.onTutorial())
         }
@@ -1755,17 +3139,10 @@ export struct SettingsView {
       Column({ space: 12 }) {
         this.cardHeading('应用更新')
         Row({ space: 10 }) {
-          Column({ space: 4 }) {
-            Text('启动时自动检查更新')
-              .fontSize(13)
-              .fontColor(this.textColor())
-            Text('优先应用市场，GitCode / GitHub 作为备用；安装由系统确认。')
-              .fontSize(11)
-              .fontColor(this.hintTextColor())
-              .lineHeight(17)
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
+          Text('启动时自动检查更新')
+            .fontSize(13)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
           Toggle({ type: ToggleType.Switch, isOn: this.store.settings.autoCheckUpdates })
             .onChange((enabled: boolean) => {
               this.store.settings.autoCheckUpdates = enabled;
@@ -1807,6 +3184,42 @@ export struct SettingsView {
       .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
       .systemMaterial(this.cardMat())
 
+      Column({ space: 12 }) {
+        this.cardHeading('教务适配规则')
+        Text(this.store.academicRulesStatus)
+          .fontSize(12.5)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+
+        Row({ space: 8 }) {
+          this.softActionButton(this.store.academicRulesBusy ? '检查中…' : '检查规则更新',
+            !this.store.academicRulesBusy, () => {
+              this.store.checkAcademicRulesUpdate().then((msg: string) => {
+                if (msg.length > 0) {
+                  this.message = msg;
+                }
+              }).catch((error: Error) => this.message = error.message);
+            })
+          this.softActionButton('恢复默认', !this.store.academicRulesBusy, () => {
+            this.store.resetAcademicRules().then((msg: string) => {
+              if (msg.length > 0) {
+                this.message = msg;
+              }
+            }).catch((error: Error) => this.message = error.message);
+          })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .padding(16)
+      .alignItems(HorizontalAlign.Start)
+      .borderWidth(this.immersive() ? 0.75 : 0)
+      .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+      .borderRadius(20)
+      .backgroundColor(this.cardBackground())
+      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+      .systemMaterial(this.cardMat())
+
       Column({ space: 8 }) {
         this.cardHeading('UniversityToDo')
         Text(this.appVersionLabel())
@@ -1826,19 +3239,9 @@ export struct SettingsView {
           .fontSize(13)
           .fontColor(this.textColor())
           .width('100%')
-        Text('聚合雨课堂、学习通、批改网的作业与公告，同时提供自建待办、课表、搜索、星标和截止提醒。')
-          .fontSize(13)
-          .fontColor(this.subTextColor())
-          .lineHeight(22)
-          .width('100%')
         Text(`上次同步：${this.store.lastSyncedAt > 0 ? new Date(this.store.lastSyncedAt).toLocaleString() : '尚未同步'}`)
           .fontSize(12)
           .fontColor(this.subTextColor())
-          .width('100%')
-        Text('第三方平台接口为网页端非公开契约，站点变更可能影响同步。平台作业勾选只改变本地视图，不会篡改远端作答状态。')
-          .fontSize(11)
-          .fontColor(this.subTextColor())
-          .lineHeight(19)
           .width('100%')
 
         Row({ space: 10 }) {
@@ -1927,6 +3330,38 @@ export struct SettingsView {
           .padding({ left: 16, right: 16 })
           .backgroundColor(accentFill(this.dark()))
           .onClick(() => this.saveSettings('设置已保存'))
+        } else {
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.questionmark_circle'))
+                .fontSize(17)
+                .fontColor([this.textColor()])
+            }
+            .width(36)
+            .height(36)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('新手向导')
+            .accessibilityDescription('新手向导')
+            .onClick(() => this.onTutorial())
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.magnifyingglass'))
+                .fontSize(17)
+                .fontColor([this.textColor()])
+            }
+            .width(36)
+            .height(36)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('全站搜索')
+            .accessibilityDescription('全站搜索')
+            .onClick(() => this.store.beginGlobalSearch(''))
+          }
         }
       }
       .width('100%')

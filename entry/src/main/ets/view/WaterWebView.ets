@@ -4,6 +4,7 @@ import { webview } from '@kit.ArkWeb';
 import { AppStore } from '../viewmodel/AppStore';
 import { WaterService } from '../service/WaterService';
 import { WebSessionService } from '../service/WebSessionService';
+import { CAMPUS_SSO_URLS, isPollutedSsoUrl } from '../service/CookieJar';
 import { WaterBill } from '../model/Utility';
 import {
   TodoColors,
@@ -40,16 +41,17 @@ export struct WaterWebView {
   private lastRaw: string = '';
   private historyPages: number = 0;
   private historyWaits: number = 0;
+  private seenPageSigs: Set<string> = new Set<string>();
   @State private ready: boolean = false;
   @State private busy: boolean = false;
   @State private credentialOpen: boolean = false;
   @State private credentialBusy: boolean = false;
   @State private accountInput: string = '';
   @State private passwordInput: string = '';
-  @State private message: string = '请在学校统一认证页面完成登录，然后读取水费';
+  @State private message: string = '';
 
   aboutToAppear(): void {
-    WebSessionService.restore([WaterService.pageUrl, 'https://sos.zcst.edu.cn/'], this.store.sessionForWeb('water'));
+    WebSessionService.restore(CAMPUS_SSO_URLS, this.store.sessionForWeb('water'));
   }
 
   aboutToDisappear(): void {
@@ -61,7 +63,18 @@ export struct WaterWebView {
       clearTimeout(this.closeTimer);
       this.closeTimer = -1;
     }
-    const cookie = WebSessionService.capture([WaterService.pageUrl, 'https://sos.zcst.edu.cn/']);
+    let currentUrl = '';
+    try {
+      currentUrl = this.controller.getUrl() ?? '';
+    } catch (_) {
+    }
+    const cookie = WebSessionService.captureIncremental(
+      CAMPUS_SSO_URLS,
+      this.store.sessionForWeb('water'),
+      currentUrl,
+      isPollutedSsoUrl,
+      'https://mapp.zcst.edu.cn'
+    );
     if (cookie.length > 0) {
       this.store.adoptSession('water', cookie).catch(() => {});
       WebSessionService.flush();
@@ -165,6 +178,7 @@ export struct WaterWebView {
     this.lastRaw = '';
     this.historyPages = 0;
     this.historyWaits = 0;
+    this.seenPageSigs.clear();
     this.message = '正在读取最近一期水费账单…';
     try {
       this.controller.runJavaScript(WaterService.resetScript, () => {
@@ -241,31 +255,55 @@ export struct WaterWebView {
       return;
     }
     try {
-      this.controller.runJavaScript(WaterService.readTableScript, (error: BusinessError, raw: string) => {
+      this.controller.runJavaScript(WaterService.readAllDataTablesScript, (dtError: BusinessError, dtRaw: string) => {
         if (this.disposed) {
           return;
         }
-        if (error) {
-          this.fail(`读取水费表格失败：${error.message}`);
-          return;
+        const dtBills = dtError ? [] : WaterService.parsePage(dtRaw ?? '');
+        try {
+          this.controller.runJavaScript(WaterService.readTableScript, (error: BusinessError, raw: string) => {
+            if (this.disposed) {
+              return;
+            }
+            if (error && dtBills.length === 0) {
+              this.fail(`读取水费表格失败：${error.message}`);
+              return;
+            }
+            const domBills = error ? [] : WaterService.parsePage(raw ?? '');
+            if (dtBills.length > 0 && dtBills.length > domBills.length) {
+              this.allBills = dtBills;
+              this.finish();
+              return;
+            }
+            const bills = dtBills.length >= domBills.length && dtBills.length > 0 ? dtBills : domBills;
+            if (bills.length === 0) {
+              this.fail('未读取到水费记录，请确认账单页已加载');
+              return;
+            }
+            this.allBills = bills;
+            this.lastRaw = raw ?? '';
+            if (this.lastRaw.length > 0) {
+              this.seenPageSigs.add(this.lastRaw);
+            }
+            this.historyPages = 0;
+            this.historyWaits = 0;
+            if (this.store.settings.showWaterHistory || this.shouldFetchMoreCurrentTerm(bills)) {
+              this.message = this.store.settings.showWaterHistory
+                ? '正在读取往期水费…'
+                : '正在读取本学期更多水费…';
+              this.previousPage();
+              return;
+            }
+            this.finish();
+          });
+        } catch (_) {
+          if (dtBills.length > 0) {
+            this.allBills = dtBills;
+            this.finish();
+          } else {
+            this.fail('当前页面无法读取水费表格');
+          }
         }
-        const bills = WaterService.parsePage(raw ?? '');
-        if (bills.length === 0) {
-          this.fail('未读取到水费记录，请确认账单页已加载');
-          return;
-        }
-        this.allBills = bills;
-        this.lastRaw = raw ?? '';
-        this.historyPages = 0;
-        this.historyWaits = 0;
-        if (this.store.settings.showWaterHistory || this.shouldFetchMoreCurrentTerm(bills)) {
-          this.message = this.store.settings.showWaterHistory
-            ? '正在读取往期水费…'
-            : '正在读取本学期更多水费…';
-          this.previousPage();
-          return;
-        }
-        this.finish();
       });
     } catch (_) {
       this.fail('当前页面无法读取水费表格');
@@ -317,26 +355,25 @@ export struct WaterWebView {
           return;
         }
         const current = raw ?? '';
-        if (current === this.lastRaw) {
-          if (this.historyWaits < 5) {
+        if (current === this.lastRaw || this.seenPageSigs.has(current)) {
+          if (this.historyWaits < 15) {
             this.historyWaits++;
-            this.timer = setTimeout(() => this.readPreviousPage(), 350);
+            this.timer = setTimeout(() => this.readPreviousPage(), 400);
             return;
           }
           this.finish();
           return;
         }
-        if (current !== this.lastRaw) {
-          const parsed = WaterService.parsePage(current);
-          this.allBills = this.allBills.concat(parsed);
-          this.lastRaw = current;
-          this.message = this.store.settings.showWaterHistory
-            ? `正在读取往期水费，已收集 ${this.allBills.length} 条…`
-            : `正在读取本学期水费，已收集 ${this.allBills.length} 条…`;
-          if (!this.store.settings.showWaterHistory && !this.shouldFetchMoreCurrentTerm(parsed)) {
-            this.finish();
-            return;
-          }
+        this.seenPageSigs.add(current);
+        const parsed = WaterService.parsePage(current);
+        this.allBills = this.allBills.concat(parsed);
+        this.lastRaw = current;
+        this.message = this.store.settings.showWaterHistory
+          ? `正在读取往期水费，已收集 ${this.allBills.length} 条…`
+          : `正在读取本学期水费，已收集 ${this.allBills.length} 条…`;
+        if (!this.store.settings.showWaterHistory && !this.shouldFetchMoreCurrentTerm(parsed)) {
+          this.finish();
+          return;
         }
         this.previousPage();
       });
@@ -350,9 +387,14 @@ export struct WaterWebView {
       return;
     }
     const semesterStart = WaterService.normalizeDate(this.store.settings.termStartDate);
-    const latest = WaterService.mergeBills(WaterService.filterLatest(this.allBills, semesterStart));
-    const history = WaterService.mergeBills(WaterService.filterHistory(this.allBills, semesterStart));
-    const historyToSave = WaterService.mergeBills(history.concat(this.store.waterCache.historyBills));
+    const mergedAll = WaterService.mergeBills(
+      this.allBills
+        .concat(this.store.waterCache.latestBills)
+        .concat(this.store.waterCache.historyBills)
+    );
+    const split = WaterService.splitCurrentAndHistory(mergedAll, semesterStart);
+    const latest = split.current;
+    const historyToSave = split.history;
     this.store.saveWaterBills(latest, historyToSave).then((message: string) => {
       if (this.disposed) {
         return;
@@ -363,9 +405,9 @@ export struct WaterWebView {
       }
       this.stopTimer();
       this.busy = false;
-      const onlyHistory = latest.length === 0 && history.length > 0 && semesterStart.length > 0;
+      const onlyHistory = latest.length === 0 && historyToSave.length > 0 && semesterStart.length > 0;
       this.message = onlyHistory
-        ? `已读取 ${history.length} 条往期账单，本学期（${semesterStart} 起）暂无新账单`
+        ? `已读取 ${historyToSave.length} 条往期账单，本学期（${semesterStart} 起）暂无新账单`
         : `已读取 ${latest.length} 条本学期、${historyToSave.length} 条往期水费`;
       this.closeTimer = setTimeout(() => {
         if (!this.disposed) {
@@ -395,12 +437,12 @@ export struct WaterWebView {
         .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
         .accessibilityText('返回')
         .onClick(() => this.onClose())
-        Text('统一认证水费')
+        Text('查询水费')
           .fontSize(17)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
           .layoutWeight(1)
-        Button(this.credentialOpen ? '官方页面' : '账密登录', { type: ButtonType.Capsule })
+        Button(this.credentialOpen ? '收起' : '账密', { type: ButtonType.Capsule })
           .height(32)
           .fontSize(11.5)
           .fontWeight(FontWeight.Medium)
@@ -424,7 +466,7 @@ export struct WaterWebView {
       if (this.credentialOpen) {
         Column() {
           Column({ space: 8 }) {
-            Text('账密仅在你主动保存后写入本机安全存储；验证码仍需在官方页面完成。')
+            Text('账密仅加密存本机')
               .fontSize(10)
               .fontColor(textSecondary(this.dark()))
               .width('100%')
@@ -465,7 +507,7 @@ export struct WaterWebView {
                 .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.saveCredential())
-              Button('使用已保存账密登录', { type: ButtonType.Capsule })
+              Button('自动登录', { type: ButtonType.Capsule })
                 .layoutWeight(1)
                 .height(36)
                 .fontSize(11.5)
@@ -528,38 +570,27 @@ export struct WaterWebView {
       .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
 
       Column({ space: 8 }) {
-        Text(this.message)
-          .fontSize(11)
-          .fontColor(textSecondary(this.dark()))
-          .width('100%')
-          .lineHeight(17)
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .borderRadius(12)
-          .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-        Row({ space: 10 }) {
-          Button('暂不读取', { type: ButtonType.Capsule })
-            .height(42)
-            .padding({ left: 16, right: 16 })
-            .fontSize(13)
-            .fontWeight(FontWeight.Medium)
+        if (this.message.length > 0 && !this.message.startsWith('正在读取')) {
+          Text(this.message)
+            .fontSize(11)
             .fontColor(textSecondary(this.dark()))
+            .width('100%')
+            .lineHeight(17)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
             .borderWidth(this.immersive() ? 0.75 : 0)
             .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-            .backgroundColor(controlBg(this.dark(), this.immersive()))
-            .onClick(() => this.onClose())
-          Button(this.busy ? '读取中…' : '读取本学期水费', { type: ButtonType.Capsule })
-            .layoutWeight(1)
-            .height(42)
-            .fontSize(13.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
-            .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
-            .enabled(!this.busy)
-            .onClick(() => this.read())
+            .borderRadius(12)
+            .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
         }
-        .width('100%')
+        Button(this.busy ? '读取中…' : '读取水费', { type: ButtonType.Capsule })
+          .width('100%')
+          .height(42)
+          .fontSize(13.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
+          .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
+          .enabled(!this.busy)
+          .onClick(() => this.read())
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 10, bottom: 16 })

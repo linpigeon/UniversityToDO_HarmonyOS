@@ -37,6 +37,8 @@ export struct SidebarView {
   @Prop safeTop: number = 0;
   @Prop safeBottom: number = 0;
   onNavigate: () => void = () => {};
+  onOpenPortal: () => void = () => {};
+  onTutorial: () => void = () => {};
 
   private cachedRevision: number = -1;
   private cachedCounts: Map<string, number> = new Map<string, number>();
@@ -55,12 +57,27 @@ export struct SidebarView {
     return computed;
   }
 
+  private shouldShowPortalEntry(): boolean {
+    return this.store.settings.enableZcstCampusServices ||
+      this.store.settings.schoolOaUrl.trim().length > 0;
+  }
+
   private visibleItems(): NavigationItem[] {
-    if (this.showMovedItems) {
-      return this.store.navigation;
-    }
-    return this.store.navigation.filter((item: NavigationItem): boolean =>
-      item.key !== 'timetable' && item.key !== 'utility');
+    return this.store.navigation.filter((item: NavigationItem): boolean => {
+      if (!this.showMovedItems && (item.key === 'timetable' || item.key === 'utility')) {
+        return false;
+      }
+      if (item.key === 'utility' && !this.store.settings.enableUtilityModule) {
+        return false;
+      }
+      if (item.key === 'exams' && !this.store.settings.enableJwAcademic) {
+        return false;
+      }
+      if (item.key === 'course' && !this.store.settings.enableChaoxing) {
+        return false;
+      }
+      return true;
+    });
   }
 
   private sections(): SidebarSection[] {
@@ -68,14 +85,14 @@ export struct SidebarView {
     const groups: SidebarSection[] = [];
     const defs: Array<[string, string[]]> = [
       ['任务视图', ['myday', 'planned', 'homework', 'course']],
-      ['校园工具', ['timetable', 'exams', 'utility']],
+      ['校园工具', ['timetable', 'ppt', 'exams', 'utility']],
       ['归档', ['announcement', 'completed', 'all']]
     ];
     for (const def of defs) {
       const title = def[0];
       const keys = def[1];
       const items = allowed.filter((item: NavigationItem): boolean => keys.indexOf(item.key) >= 0);
-      if (items.length > 0) {
+      if (items.length > 0 || (title === '校园工具' && this.shouldShowPortalEntry())) {
         groups.push(new SidebarSection(title, items));
       }
     }
@@ -94,6 +111,8 @@ export struct SidebarView {
         return $r('sys.symbol.book_pages');
       case 'timetable':
         return $r('sys.symbol.square_grid_2x2');
+      case 'ppt':
+        return $r('sys.symbol.doc_text');
       case 'exams':
         return $r('sys.symbol.doc_text');
       case 'utility':
@@ -108,7 +127,7 @@ export struct SidebarView {
   }
 
   private isItemSelected(key: string): boolean {
-    return !this.store.settingsOpen && this.store.selectedNav === key;
+    return !this.store.settingsOpen && !this.store.isGlobalSearchMode() && this.store.selectedNav === key;
   }
 
   private itemIconColor(selected: boolean, dark: boolean): string {
@@ -120,9 +139,6 @@ export struct SidebarView {
   }
 
   private syncStatusSummary(): string {
-    if (this.store.isBusy) {
-      return this.store.syncStage.length > 0 ? this.store.syncStage : '正在同步…';
-    }
     if (this.store.lastSyncedAt > 0) {
       const date = new Date(this.store.lastSyncedAt);
       const hh = date.getHours().toString().padStart(2, '0');
@@ -135,15 +151,23 @@ export struct SidebarView {
   build() {
     Column() {
       Row({ space: 12 }) {
-        Text(this.avatarInitial())
-          .width(46)
-          .height(46)
-          .fontSize(17)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(Color.White)
-          .textAlign(TextAlign.Center)
-          .linearGradient({ angle: 135, colors: [['#2B6BE6', 0], ['#5746CC', 1]] })
-          .borderRadius(23)
+        if (this.store.cloudAvatarUri().length > 0) {
+          Image(this.store.cloudAvatarUri())
+            .width(46)
+            .height(46)
+            .borderRadius(23)
+            .objectFit(ImageFit.Cover)
+        } else {
+          Text(this.avatarInitial())
+            .width(46)
+            .height(46)
+            .fontSize(17)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .textAlign(TextAlign.Center)
+            .linearGradient({ angle: 135, colors: [['#2B6BE6', 0], ['#5746CC', 1]] })
+            .borderRadius(23)
+        }
         Column({ space: 3 }) {
           Text(this.store.displayUserName())
             .fontSize(15)
@@ -151,17 +175,45 @@ export struct SidebarView {
             .fontColor(textPrimary(this.store.isDark()))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Text(this.store.settings.customUserSubtitle || '学习，有条不紊')
-            .fontSize(12)
-            .fontColor(textTertiary(this.store.isDark()))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.store.settings.customUserSubtitle.length > 0) {
+            Text(this.store.settings.customUserSubtitle)
+              .fontSize(12)
+              .fontColor(textTertiary(this.store.isDark()))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 20 + this.safeTop, bottom: 14 })
+      .padding({ left: 16, right: 16, top: 20 + this.safeTop, bottom: 10 })
+
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.magnifyingglass'))
+          .fontSize(15)
+          .fontColor([textTertiary(this.store.isDark())])
+        Text('全站搜索…')
+          .fontSize(12.5)
+          .fontColor(textTertiary(this.store.isDark()))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+      }
+      .alignSelf(ItemAlign.Stretch)
+      .height(38)
+      .padding({ left: 12, right: 12 })
+      .margin({ left: 12, right: 12, bottom: 10 })
+      .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+      .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+      .borderRadius(19)
+      .backgroundColor(subSurfaceBg(this.store.isDark(), this.store.useImmersiveGlass()))
+      .backgroundBlurStyle(navBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+      .accessibilityText('全站搜索')
+      .onClick(() => {
+        this.store.beginGlobalSearch('');
+        this.onNavigate();
+      })
 
       Scroll() {
         Column({ space: 12 }) {
@@ -218,6 +270,29 @@ export struct SidebarView {
                   this.onNavigate();
                 })
               }, (item: NavigationItem) => item.key)
+              if (section.title === '校园工具' && this.shouldShowPortalEntry()) {
+                Row({ space: 12 }) {
+                  SymbolGlyph($r('sys.symbol.house'))
+                    .fontSize(18)
+                    .fontColor([textSecondary(this.store.isDark())])
+                  Text('信息门户')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Normal)
+                    .fontColor(textPrimary(this.store.isDark()))
+                    .layoutWeight(1)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width('100%')
+                .height(44)
+                .padding({ left: 12, right: 12 })
+                .borderRadius(22)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => {
+                  this.onNavigate();
+                  this.onOpenPortal();
+                })
+              }
             }
             .width('100%')
           }, (section: SidebarSection) => section.title)
@@ -238,7 +313,7 @@ export struct SidebarView {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          Text(`已连 ${this.store.connectedPlatformCount()} 个平台`)
+          Text(`已连 ${this.store.connectedPlatformCount()} 平台`)
             .fontSize(11)
             .fontColor(textSecondary(this.store.isDark()))
         }
@@ -246,37 +321,82 @@ export struct SidebarView {
         .padding({ left: 14, right: 14, top: 4 })
 
         if (this.showMovedItems) {
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 10 }) {
+                SymbolGlyph($r('sys.symbol.gearshape'))
+                  .fontSize(18)
+                  .fontColor([this.store.settingsOpen
+                    ? accentPrimary(this.store.isDark())
+                    : textSecondary(this.store.isDark())])
+                Text('设置')
+                  .fontSize(14)
+                  .fontWeight(this.store.settingsOpen ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.store.settingsOpen
+                    ? accentPrimary(this.store.isDark())
+                    : textPrimary(this.store.isDark()))
+                Blank()
+              }
+              .width('100%')
+              .padding({ left: 14, right: 14 })
+              .height(44)
+            }
+            .layoutWeight(1)
+            .height(44)
+            .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+            .backgroundColor(this.store.settingsOpen
+              ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
+              : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+            .accessibilityText('设置')
+            .animation({ curve: curves.springMotion(0.32, 0.85) })
+            .onClick(() => {
+              this.store.openSettings();
+              this.onNavigate();
+            })
+
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.questionmark_circle'))
+                .fontSize(18)
+                .fontColor([textSecondary(this.store.isDark())])
+            }
+            .width(44)
+            .height(44)
+            .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+            .backgroundColor(controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+            .accessibilityText('新手向导')
+            .onClick(() => {
+              this.onNavigate();
+              this.onTutorial();
+            })
+          }
+          .width('100%')
+        } else {
           Button({ type: ButtonType.Capsule }) {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.gearshape'))
+              SymbolGlyph($r('sys.symbol.questionmark_circle'))
                 .fontSize(18)
-                .fontColor([this.store.settingsOpen
-                  ? accentPrimary(this.store.isDark())
-                  : textSecondary(this.store.isDark())])
-              Text('设置')
+                .fontColor([textSecondary(this.store.isDark())])
+              Text('新手引导')
                 .fontSize(14)
-                .fontWeight(this.store.settingsOpen ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.store.settingsOpen
-                  ? accentPrimary(this.store.isDark())
-                  : textPrimary(this.store.isDark()))
+                .fontWeight(FontWeight.Normal)
+                .fontColor(textPrimary(this.store.isDark()))
               Blank()
             }
             .width('100%')
             .padding({ left: 14, right: 14 })
-            .height(44)
+            .height(40)
           }
           .width('100%')
-          .height(44)
+          .height(40)
           .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
           .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundColor(this.store.settingsOpen
-            ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
-            : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-          .accessibilityText('设置')
-          .animation({ curve: curves.springMotion(0.32, 0.85) })
+          .backgroundColor(controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+          .accessibilityText('新手向导')
           .onClick(() => {
-            this.store.openSettings();
             this.onNavigate();
+            this.onTutorial();
           })
         }
       }

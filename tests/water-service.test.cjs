@@ -16,9 +16,11 @@ function bill(sequence, type, end, fee) {
 const raw = JSON.stringify([['1', '313', '冷水', '2026/06/25', '2026/09/29', '17', '46.75'], ['2', '313', '热水', '2026/06/25', '2026/09/29', '9', '214.20']]);
 assert.strictEqual(WaterService.parsePage(JSON.stringify(raw)).length, 2);
 const all = [bill(1, '冷水', '2026/6/25', 10), bill(2, '热水', '2026/09/29', 20), bill(3, '冷水', '2026-10-01', 30)];
-assert.deepStrictEqual(WaterService.filterLatest(all, '2026-09-07').map((item) => item.sequence), [2, 3]);
+assert.deepStrictEqual(WaterService.filterLatest(all, '2026-09-07').map((item) => item.sequence), [3, 2]);
 assert.deepStrictEqual(WaterService.filterHistory(all, '2026-09-07').map((item) => item.sequence), [1]);
-assert.strictEqual(WaterService.filterHistory(all, '').length, 0);
+// 未设 termStartDate 时，按最新抄表月份（2026-10）归 current，更早月份（2026-09, 2026-06）归 history
+assert.deepStrictEqual(WaterService.filterLatest(all, '').map((item) => item.sequence), [3]);
+assert.deepStrictEqual(WaterService.filterHistory(all, '').map((item) => item.sequence), [2, 1]);
 const cache = WaterCacheFile.from({ latestBills: all, historyBills: [], syncedAt: 123 });
 assert.strictEqual(cache.latestBills[0].waterType, '冷水');
 assert.strictEqual(cache.syncedAt, 123);
@@ -57,7 +59,7 @@ const formatBills = [
 ];
 assert.deepStrictEqual(
   WaterService.filterLatest(formatBills, '2026-09-07').map((item) => item.sequence),
-  [10, 11, 12, 13]
+  [11, 13, 10, 12]
 );
 assert.deepStrictEqual(
   WaterService.filterHistory(formatBills, '2026-09-07').map((item) => item.sequence),
@@ -81,9 +83,51 @@ assert.deepStrictEqual(
 );
 assert.deepStrictEqual(
   WaterService.filterLatest(edgeBills, 'not-a-date').map((item) => item.sequence),
-  [15, 16, 17]
+  [15, 17]
 );
-assert.strictEqual(WaterService.filterHistory(edgeBills, 'not-a-date').length, 0);
+assert.deepStrictEqual(
+  WaterService.filterHistory(edgeBills, 'not-a-date').map((item) => item.sequence),
+  [16]
+);
+
+// 浮点尾数清洗、perPersonFee 4人均摊、splitCurrentAndHistory 与 groupByMonth
+assert.strictEqual(WaterService.round2(6.000000000000002), 6);
+assert.strictEqual(WaterService.round2(46.20000000000001), 46.2);
+const noisyRaw = JSON.stringify([['99', '313', '冷水', '2026-11-01', '2026-11-30', '6.000000000000002', '18.485']]);
+const noisyBills = WaterService.parsePage(noisyRaw);
+assert.strictEqual(noisyBills.length, 1);
+assert.strictEqual(noisyBills[0].usage, 6);
+assert.strictEqual(noisyBills[0].fee, 18.49);
+
+assert.strictEqual(WaterService.perPersonFee(0), 0);
+assert.strictEqual(WaterService.perPersonFee(10), 2.5);
+assert.strictEqual(WaterService.perPersonFee(10.02), 2.51);
+assert.strictEqual(WaterService.perPersonFee(236.6), 59.15);
+
+const multiMonthBills = [
+  (() => { const b = bill(20, '冷水', '2026-11-28', 46.2); b.startDate = '2026-10-29'; b.usage = 15; return b; })(),
+  (() => { const b = bill(21, '热水', '2026-11-28', 190.4); b.startDate = '2026-10-29'; b.usage = 8; return b; })(),
+  (() => { const b = bill(22, '冷水', '2026-10-25', 30.8); b.startDate = '2026-09-26'; b.usage = 10; return b; })()
+];
+const noTermSplit = WaterService.splitCurrentAndHistory(multiMonthBills, '');
+assert.deepStrictEqual(noTermSplit.current.map((b) => b.sequence), [21, 20]);
+assert.deepStrictEqual(noTermSplit.history.map((b) => b.sequence), [22]);
+
+const withTermSplit = WaterService.splitCurrentAndHistory(multiMonthBills, '2026-09-01');
+assert.deepStrictEqual(withTermSplit.current.map((b) => b.sequence), [21, 20, 22]);
+assert.strictEqual(withTermSplit.history.length, 0);
+
+const groups = WaterService.groupByMonth(multiMonthBills);
+assert.strictEqual(groups.length, 2);
+assert.strictEqual(groups[0].monthKey, '2026-11');
+assert.strictEqual(groups[0].monthLabel, '2026年11月');
+assert.strictEqual(groups[0].totalUsage, 23);
+assert.strictEqual(groups[0].totalFee, 236.6);
+assert.strictEqual(groups[0].perPersonFee, 59.15);
+assert.strictEqual(groups[0].detailText, '冷水 15 m³ (¥46.20) · 热水 8 m³ (¥190.40)');
+assert.strictEqual(groups[1].monthKey, '2026-10');
+assert.strictEqual(groups[1].monthLabel, '2026年10月');
+assert.strictEqual(groups[1].perPersonFee, 7.7);
 
 const { buildWaterMonthlySeries } = require('../entry/src/main/ets/service/UtilityUsageStats.ets');
 const formatWeeks = weeklyWaterUsage([formatBills[0], formatBills[1], formatBills[2], formatBills[3]], []);

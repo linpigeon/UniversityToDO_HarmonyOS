@@ -9,13 +9,22 @@ import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppSettings, LocalState } from '../model/AppSettings';
 import { TodoItem } from '../model/TodoItem';
-import { defaultPeriods, PeriodSlot, ScheduleFile, ScheduleItem } from '../model/Schedule';
+import {
+  defaultPeriods,
+  NamedTimetable,
+  PeriodSlot,
+  ScheduleFile,
+  ScheduleItem,
+  ScheduleOverride
+} from '../model/Schedule';
 import { CourseSummary } from '../model/Course';
 import { ExamCacheFile, GradeCacheFile } from '../model/Academic';
 import { ElectricityCacheFile, ElectricityReminderState, WaterCacheFile } from '../model/Utility';
 import { SessionStorage, SessionStore } from '../service/SessionStore';
 import { CredentialStore, PlatformCredential } from '../service/CredentialStore';
 import { onboardingInitialState } from '../service/OnboardingState';
+import { CloudSyncLocalState } from '../service/CloudSyncService';
+import { CloudNotificationInboxState, CloudPendingRegistration } from '../service/CloudAccountService';
 
 export class SyncCache {
   schemaVersion: number = 1;
@@ -329,6 +338,13 @@ export class AppDatabase {
     file.periods = raw.periods && raw.periods.length > 0
       ? raw.periods.map((slot: PeriodSlot) => PeriodSlot.from(slot))
       : defaultPeriods();
+    file.overrides = Array.isArray(raw.overrides)
+      ? raw.overrides.map((ov: ScheduleOverride) => ScheduleOverride.from(ov))
+      : [];
+    file.timetables = Array.isArray(raw.timetables)
+      ? raw.timetables.map((tt: NamedTimetable) => NamedTimetable.from(tt))
+      : [];
+    file.activeTimetableId = typeof raw.activeTimetableId === 'string' ? raw.activeTimetableId : '';
     return file;
   }
 
@@ -375,6 +391,24 @@ export class AppDatabase {
 
   saveWaterCache(file: WaterCacheFile): Promise<void> {
     return this.writeText('water', JSON.stringify(file));
+  }
+
+  loadCloudSyncState(): CloudSyncLocalState {
+    return CloudSyncLocalState.from(this.readObject<CloudSyncLocalState>('cloud_sync_state', new CloudSyncLocalState()));
+  }
+
+  saveCloudSyncState(state: CloudSyncLocalState): Promise<void> {
+    return this.writeText('cloud_sync_state', JSON.stringify(state));
+  }
+
+  loadCloudNotificationInboxState(): CloudNotificationInboxState {
+    return CloudNotificationInboxState.from(
+      this.readObject<CloudNotificationInboxState>('cloud_notification_inbox', new CloudNotificationInboxState())
+    );
+  }
+
+  saveCloudNotificationInboxState(state: CloudNotificationInboxState): Promise<void> {
+    return this.writeText('cloud_notification_inbox', JSON.stringify(state));
   }
 
   private backupKeys(): string[] {
@@ -447,6 +481,42 @@ export class AppDatabase {
 
   saveCloudPushApiKey(key: string): Promise<void> {
     return this.saveSession('cloud_push_api_key', key);
+  }
+
+  async loadCloudSyncToken(): Promise<string> {
+    try {
+      const token = await this.sessionStore.read('cloud_sync_token');
+      this.sessions['cloud_sync_token'] = token;
+      return token;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  saveCloudSyncToken(token: string): Promise<void> {
+    return this.saveSession('cloud_sync_token', token);
+  }
+
+  async loadCloudPendingRegistration(): Promise<CloudPendingRegistration | null> {
+    try {
+      const raw = await this.sessionStore.read('cloud_pending_reg');
+      if (raw.trim().length === 0) {
+        return null;
+      }
+      const parsed = JSON.parse(raw) as CloudPendingRegistration;
+      const reg = CloudPendingRegistration.from(parsed);
+      return reg.registrationTicket.length > 0 ? reg : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async saveCloudPendingRegistration(value: CloudPendingRegistration | null): Promise<void> {
+    if (value === null || value.registrationTicket.trim().length === 0) {
+      await this.sessionStore.remove('cloud_pending_reg');
+      return;
+    }
+    await this.sessionStore.write('cloud_pending_reg', JSON.stringify(value));
   }
 
   takeSessionWarning(): string {

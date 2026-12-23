@@ -1,5 +1,5 @@
 import { http } from '@kit.NetworkKit';
-import { LocalState } from '../model/AppSettings';
+import { DEFAULT_YKT_BASE_URL, LocalState, normalizeYktBaseUrl } from '../model/AppSettings';
 import { ScheduleFile } from '../model/Schedule';
 import { TodoItem } from '../model/TodoItem';
 
@@ -17,14 +17,41 @@ export class CloudPushReminderRules {
   notifyOverdue: boolean = true;
   overdueDigestTime: string = '08:00';
   classReminderMinutes: number = 15;
+  courseLiveViewEnabled: boolean = true;
+}
+
+export const VALID_CLOUD_PUSH_CATEGORIES: string[] = [
+  'auto', 'huawei_direct', 'huawei_relay', 'android_pull', 'webhook', 'sse_only'
+];
+
+export function normalizeCloudPushCategory(value: string): string {
+  const lowered = value.trim().toLowerCase();
+  return VALID_CLOUD_PUSH_CATEGORIES.indexOf(lowered) >= 0 ? lowered : 'auto';
+}
+
+export function normalizeCloudPushProfile(value: string): string {
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9._-]{1,32}$/.test(trimmed) ? trimmed : '';
+}
+
+export class CloudPushDevicePatch {
+  pushEnabled?: boolean;
+  pushCategory?: string;
+  pushProfile?: string;
+  enableSseNotifications?: boolean;
 }
 
 export class CloudPushRegistration {
-  contractVersion: number = 2;
+  contractVersion: number = 3;
   pushToken: string = '';
+  pushEnabled: boolean = true;
+  pushCategory: string = 'auto';
+  pushProfile: string = '';
+  enableSseNotifications: boolean = true;
   sessions: Record<string, string> = {};
   term: number = 202601;
   universityId: number = 3214;
+  yktBaseUrl: string = DEFAULT_YKT_BASE_URL;
   termStartDate: string = '';
   utility: CloudPushUtility = new CloudPushUtility();
   reminders: CloudPushReminderRules = new CloudPushReminderRules();
@@ -42,7 +69,7 @@ export function normalizeCloudPushUrl(value: string): string {
   if (normalized.length === 0 || normalized.length > 500 || /[\s?#@]/.test(normalized)) {
     throw new Error('服务端地址无效');
   }
-  const secure = /^https:\/\/[A-Za-z0-9.[:\]_-]+(?:\/[A-Za-z0-9._~!$&'()*+,;=:/%-]*)?$/.test(normalized);
+  const secure = /^https:\/\/(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(?::\d{1,5})?(?:\/[A-Za-z0-9._~!$&'()*+,;=:/%-]*)?$/.test(normalized);
   const local = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/[A-Za-z0-9._~!$&'()*+,;=:/%-]*)?$/.test(normalized);
   if (!secure && !local) {
     throw new Error('服务端地址必须使用 https://（本机调试可用 http://127.0.0.1）');
@@ -78,10 +105,55 @@ export function parseCloudPushPollResult(raw: string): CloudPushPollResult {
   return result;
 }
 
+export function serializeCloudPushRegistration(registration: CloudPushRegistration): string {
+  const payload: Record<string, Object> = {};
+  payload['contractVersion'] = registration.contractVersion;
+  payload['pushToken'] = registration.pushToken;
+  payload['pushEnabled'] = registration.pushEnabled;
+  payload['pushCategory'] = normalizeCloudPushCategory(registration.pushCategory);
+  const profile = normalizeCloudPushProfile(registration.pushProfile);
+  if (profile.length > 0) {
+    payload['pushProfile'] = profile;
+  }
+  payload['enableSseNotifications'] = registration.enableSseNotifications;
+  payload['sessions'] = registration.sessions;
+  payload['term'] = registration.term;
+  payload['universityId'] = registration.universityId;
+  if (typeof registration.yktBaseUrl === 'string' && registration.yktBaseUrl.trim().length > 0) {
+    payload['yktBaseUrl'] = normalizeYktBaseUrl(registration.yktBaseUrl);
+  }
+  payload['termStartDate'] = registration.termStartDate;
+  payload['utility'] = registration.utility;
+  payload['reminders'] = registration.reminders;
+  payload['todos'] = registration.todos;
+  payload['schedule'] = registration.schedule;
+  payload['localState'] = registration.localState;
+  return JSON.stringify(payload);
+}
+
 export class CloudPushService {
   static async register(url: string, deviceId: string, apiKey: string,
     registration: CloudPushRegistration): Promise<void> {
-    await CloudPushService.request(url, deviceId, apiKey, http.RequestMethod.PUT, JSON.stringify(registration), '');
+    await CloudPushService.request(
+      url, deviceId, apiKey, http.RequestMethod.PUT, serializeCloudPushRegistration(registration), '');
+  }
+
+  static async patchDeviceSettings(url: string, deviceId: string, apiKey: string,
+    patch: CloudPushDevicePatch): Promise<void> {
+    const body: Record<string, Object> = {};
+    if (patch.pushEnabled !== undefined) {
+      body['pushEnabled'] = patch.pushEnabled;
+    }
+    if (patch.pushCategory !== undefined) {
+      body['pushCategory'] = normalizeCloudPushCategory(patch.pushCategory);
+    }
+    if (patch.pushProfile !== undefined) {
+      body['pushProfile'] = normalizeCloudPushProfile(patch.pushProfile);
+    }
+    if (patch.enableSseNotifications !== undefined) {
+      body['enableSseNotifications'] = patch.enableSseNotifications;
+    }
+    await CloudPushService.request(url, deviceId, apiKey, http.RequestMethod.PATCH, JSON.stringify(body), '');
   }
 
   static async remove(url: string, deviceId: string, apiKey: string): Promise<void> {
@@ -96,7 +168,7 @@ export class CloudPushService {
   private static async request(baseUrl: string, deviceId: string, apiKey: string,
     method: http.RequestMethod, body: string, suffix: string): Promise<string> {
     const base = normalizeCloudPushUrl(baseUrl);
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(deviceId)) {
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(deviceId)) {
       throw new Error('云推送设备标识无效');
     }
     if (apiKey.length < 32) {

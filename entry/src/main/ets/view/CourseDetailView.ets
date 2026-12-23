@@ -58,7 +58,7 @@ export struct CourseDetailView {
           .onClick(() => this.store.selectCourse(null))
         }
         Blank()
-        Text('课程详情')
+        Text('详情')
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor(textTertiary(this.store.isDark()))
@@ -70,7 +70,7 @@ export struct CourseDetailView {
         Column({ space: 14 }) {
           // 课程标题卡
           Column({ space: 10 }) {
-            Text('学习通网课')
+            Text('学习通')
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.store.isDark() ? TodoColors.chaoxingFgDark : TodoColors.chaoxingFg)
@@ -109,7 +109,7 @@ export struct CourseDetailView {
                 .fontSize(12)
                 .fontColor(textTertiary(this.store.isDark()))
               Blank()
-              Text(this.course.pendingCount > 0 ? '待学习' : '已全部完成')
+              Text(this.course.pendingCount > 0 ? '待学习' : '已完成')
                 .fontSize(11)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.course.pendingCount > 0
@@ -129,12 +129,6 @@ export struct CourseDetailView {
               .fontColor(this.course.pendingCount > 0
                 ? accentPrimary(this.store.isDark())
                 : successPrimary(this.store.isDark()))
-
-            Text('任务点按课程汇总，避免几十个小节淹没作业列表。具体任务请在学习通课程页完成。')
-              .fontSize(13.5)
-              .fontColor(textSecondary(this.store.isDark()))
-              .lineHeight(22)
-              .width('100%')
           }
           .width('100%')
           .padding(18)
@@ -146,7 +140,7 @@ export struct CourseDetailView {
           .borderRadius(TodoRadius.xl)
           .systemMaterial(cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
 
-          Button('打开学习通课程', { type: ButtonType.Capsule })
+          Button('前往学习通', { type: ButtonType.Capsule })
             .width('100%')
             .height(40)
             .fontSize(14)

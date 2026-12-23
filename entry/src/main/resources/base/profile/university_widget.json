@@ -2,8 +2,8 @@
   "forms": [
     {
       "name": "university_course_widget",
-      "displayName": "今日课程",
-      "description": "正在上课与今日后续课程",
+      "displayName": "$string:course_widget_display_name",
+      "description": "$string:course_widget_desc",
       "src": "./ets/form/pages/CourseWidgetCard.ets",
       "uiSyntax": "arkts",
       "window": {
@@ -20,8 +20,8 @@
     },
     {
       "name": "university_todo_widget",
-      "displayName": "UniversityToDo",
-      "description": "我的一天/计划内与公告",
+      "displayName": "$string:todo_widget_display_name",
+      "description": "$string:todo_widget_desc",
       "src": "./ets/form/pages/TodoWidgetCard.ets",
       "uiSyntax": "arkts",
       "window": {

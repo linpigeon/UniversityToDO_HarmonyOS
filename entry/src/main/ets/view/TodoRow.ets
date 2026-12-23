@@ -4,9 +4,12 @@ import { formatDateTime, remainingText } from '../common/DateUtils';
 import {
   TodoColors,
   TodoRadius,
+  accentFill,
   accentPrimary,
   overduePrimary,
   starColor,
+  successFill,
+  successPrimary,
   textPrimary,
   textSecondary,
   textTertiary
@@ -20,12 +23,16 @@ export struct TodoRow {
   @Prop selected: boolean = false;
   onOpen: (item: TodoItem) => void = () => {};
 
-  private isSettled(): boolean {
-    return this.item.status === TodoStatus.Completed || this.store.isDone(this.item);
+  private isPlatformLocked(): boolean {
+    return this.store.isPlatformCompleted(this.item);
   }
 
   private isCompleted(): boolean {
-    return this.item.kind !== TodoKind.Announcement && this.isSettled();
+    return this.store.isEffectivelyCompleted(this.item);
+  }
+
+  private isSettled(): boolean {
+    return this.item.kind === TodoKind.Announcement ? this.store.isDone(this.item) : this.isCompleted();
   }
 
   private badgeLabel(): string {
@@ -116,21 +123,31 @@ export struct TodoRow {
         Circle()
           .width(20)
           .height(20)
-          .fill(this.store.isDone(this.item) ? accentPrimary(this.store.isDark()) : Color.Transparent)
-          .stroke(this.store.isDone(this.item)
-            ? accentPrimary(this.store.isDark())
+          .fill(this.isSettled()
+            ? (this.item.kind === TodoKind.Announcement ? accentFill(this.store.isDark()) : successFill(this.store.isDark()))
+            : Color.Transparent)
+          .stroke(this.isSettled()
+            ? (this.item.kind === TodoKind.Announcement ? accentFill(this.store.isDark()) : successFill(this.store.isDark()))
             : textTertiary(this.store.isDark()))
           .strokeWidth(1.6)
-        if (this.store.isDone(this.item)) {
-          SymbolGlyph($r('sys.symbol.checkmark_circle'))
-            .fontSize(20)
+        if (this.isSettled()) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(12)
+            .fontWeight(FontWeight.Bold)
             .fontColor([Color.White])
         }
       }
       .width(44)
       .height(44)
-      .accessibilityText(this.store.isDone(this.item) ? '取消完成' : '标记完成')
+      .opacity(this.isPlatformLocked() ? 0.92 : 1)
+      .accessibilityText(this.isPlatformLocked()
+        ? '平台已完成（已锁定）'
+        : (this.isSettled() ? '取消完成' : '标记完成'))
       .onClick(() => {
+        if (this.isPlatformLocked()) {
+          this.store.showToast('平台已提交完成，无法取消勾选');
+          return;
+        }
         this.handleToggleDone();
       })
 
@@ -142,6 +159,10 @@ export struct TodoRow {
           .fontColor(this.isSettled()
             ? textTertiary(this.store.isDark())
             : textPrimary(this.store.isDark()))
+          .decoration({
+            type: this.isSettled() ? TextDecorationType.LineThrough : TextDecorationType.None,
+            color: textTertiary(this.store.isDark())
+          })
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .lineHeight(21)
@@ -170,10 +191,11 @@ export struct TodoRow {
             .fontSize(11.5)
             .fontWeight(this.item.kind !== TodoKind.Announcement && !this.isCompleted() &&
               this.item.isOverdue(Date.now()) ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.item.kind !== TodoKind.Announcement && !this.isCompleted() &&
-              this.item.isOverdue(Date.now())
-              ? overduePrimary(this.store.isDark())
-              : textTertiary(this.store.isDark()))
+            .fontColor(this.isCompleted()
+              ? successPrimary(this.store.isDark())
+              : (this.item.kind !== TodoKind.Announcement && this.item.isOverdue(Date.now())
+                ? overduePrimary(this.store.isDark())
+                : textTertiary(this.store.isDark())))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
@@ -185,10 +207,33 @@ export struct TodoRow {
       .alignItems(HorizontalAlign.Start)
       .padding({ top: 2, bottom: 2 })
 
-      // 右侧区：高优微胶囊 + 星标热区
+      // 右侧区：已完成 / 高优微胶囊 + 星标热区
       Row({ space: 4 }) {
-        if (this.item.kind !== TodoKind.Announcement &&
-          this.item.priorityAt() >= TodoPriority.High && !this.isSettled()) {
+        if (this.isCompleted()) {
+          Text(this.item.platformStatusText.trim().length > 0
+            ? this.item.statusText()
+            : (this.isPlatformLocked() ? '平台已完成' : '已完成'))
+            .fontSize(10.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(successPrimary(this.store.isDark()))
+            .backgroundColor(this.store.isDark() ? TodoColors.successSoftDark : TodoColors.successSoft)
+            .borderRadius(999)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        } else if (!this.isSettled() && this.item.kind !== TodoKind.Announcement &&
+          this.item.platformStatusText.trim().length > 0) {
+          Text(this.item.statusText())
+            .fontSize(10.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.item.status === TodoStatus.InProgress || this.item.priorityAt() >= TodoPriority.High
+              ? overduePrimary(this.store.isDark())
+              : (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft))
+            .backgroundColor(this.item.status === TodoStatus.InProgress || this.item.priorityAt() >= TodoPriority.High
+              ? (this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
+              : softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
+            .borderRadius(999)
+            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+        } else if (!this.isSettled() && this.item.kind !== TodoKind.Announcement &&
+          this.item.priorityAt() >= TodoPriority.High) {
           Text('高优')
             .fontSize(10.5)
             .fontWeight(FontWeight.Medium)
@@ -196,7 +241,7 @@ export struct TodoRow {
             .backgroundColor(this.store.isDark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
             .borderRadius(999)
             .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-        } else if (this.item.progressText().length > 0) {
+        } else if (!this.isSettled() && this.item.progressText().length > 0) {
           Text(this.item.progressText())
             .fontSize(10.5)
             .fontWeight(FontWeight.Medium)

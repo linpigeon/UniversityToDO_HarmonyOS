@@ -115,22 +115,36 @@ class HuaweiPushClient {
   async sendHomework(token, item) {
     const idHash = crypto.createHash('sha256').update(item.id).digest();
     const content = notificationContent(item);
-    const body = {
-      payload: {
-        notification: {
-          category: 'WORK',
-          title: content.title.slice(0, 100),
-          body: content.body.slice(0, 500),
-          clickAction: { actionType: 0 },
-          notifyId: idHash.readUInt32BE(0) & 0x7fffffff
-        }
-      },
-      target: { token: [token] },
-      pushOptions: {
-        testMessage: this.testMessage,
-        ttl: 86400,
-        biTag: idHash.toString('hex').slice(0, 32)
+    return this.sendMessage('0', {
+      notification: {
+        category: 'WORK',
+        title: content.title.slice(0, 100),
+        body: content.body.slice(0, 500),
+        clickAction: { actionType: 0 },
+        notifyId: idHash.readUInt32BE(0) & 0x7fffffff
       }
+    }, token, {
+      testMessage: this.testMessage,
+      ttl: 86400,
+      biTag: idHash.toString('hex').slice(0, 32)
+    });
+  }
+
+  async sendLiveView(token, liveViewPayload) {
+    if (!token || !liveViewPayload || typeof liveViewPayload !== 'object') {
+      throw new Error('Push Kit 实况窗参数无效');
+    }
+    return this.sendMessage('7', liveViewPayload, token, {
+      testMessage: this.testMessage,
+      ttl: 3600
+    });
+  }
+
+  async sendMessage(pushType, payload, token, pushOptions) {
+    const body = {
+      payload,
+      target: { token: [token] },
+      pushOptions
     };
     const url = `${this.endpoint}/v3/${encodeURIComponent(this.serviceAccount.project_id)}/messages:send`;
     const bodyText = JSON.stringify(body);
@@ -142,7 +156,7 @@ class HuaweiPushClient {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${this.getJwt()}`,
-            'push-type': '0'
+            'push-type': String(pushType)
           },
           body: bodyText,
           signal: AbortSignal.timeout(30000)
@@ -187,7 +201,7 @@ class HuaweiPushClient {
         const reason = result.msg || result.message || `HTTP ${response.status}`;
         throw new Error(`Push Kit 发送失败：${String(reason).slice(0, 200)}`);
       }
-      return;
+      return result;
     }
   }
 }

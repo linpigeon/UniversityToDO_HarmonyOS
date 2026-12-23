@@ -13,6 +13,8 @@
 |  EntryAbility ──▶ AppStore (状态编排 / 业务协调)                        |
 |                    ├── 本地持久化: AppDatabase -> RDB + Asset Store     |
 |                    ├── 校园平台: ykt / chaoxing / pigai / jw / water    |
+|                    │            (含信息门户与 10 分钟 HTTP 双保活)   |
+|                    ├── 交互视图: 全站跨页搜索 / 紧凑时间选择器 / 5步向导 |
 |                    ├── 系统能力: Live View Kit (SCHEDULE) / Form Kit    |
 |                    ├── 后台同步: BackgroundSyncAbility (WorkScheduler)  |
 |                    └── 穿戴通信: WatchSyncService (Wear Engine 960B分片)|
@@ -20,11 +22,11 @@
                                | HTTPS (可选)              | Wear Engine
                                v                          v
 +--------------------------------------+   +----------------------------+
-|  自有云推送服务端 (server/, Node 22)  |   | GT6 手表伴随端 (watch/, FA)  |
-|  - PUT /v1/devices/:id (AES-256-GCM) |   | - 当日课程 / 今日待办        |
-|  - Poller 轮询平台 & 提醒调度 (UTC+8) |   | - 本地勾选 / 离线快照        |
-|  - Huawei Push Kit V3 ──────▶ 手机通知|   | - 不存 Cookie / 账密 / Token|
-+--------------------------------------+   +----------------------------+
+|  自有/统一云服务端 (Push v3 / Sync)  |   | GT6 手表伴随端 (watch/, FA)  |
+|  - 云账号审批/头像/设备/离线收件箱/SSE|   | - 当日课程 / 今日待办        |
+|  - PUT /v1/devices/:id (AES-256-GCM) |   | - 本地勾选 / 离线快照        |
+|  - Poller 轮询平台 & 提醒调度 (UTC+8) |   | - 不存 Cookie / 账密 / Token|
+|  - Huawei Push Kit V3 ──────▶ 手机通知|   +----------------------------+
 ```
 
 ---
@@ -58,16 +60,16 @@ entry/src/main/
     form/                       UniversityFormAbility.ets、WidgetData.ets、WidgetModels.ets、pages/
     model/                      Academic.ets、AppSettings.ets、Course.ets、Schedule.ets、TodoItem.ets、Utility.ets
     pages/                      Index.ets（主页面路由与底部导航容器）
-    service/                    登录、同步、课表、实况窗、水电、备份、推送与手表通信服务
-    view/                       ArkUI 视图组件与各设置子页面
-    viewmodel/                  AppStore.ets（核心状态容器与业务编排）
+    service/                    登录、同步、课表、实况窗、双保活（KeepAliveService.ets）、紧凑时间模型（CompactDateTime.ets）、云账号与推送 v3（CloudAccountService.ets / CloudPushService.ets）、跨端云同步（CloudSyncService.ets）、水电、备份与手表通信服务
+    view/                       ArkUI 视图组件（CompactDateTimePicker.ets、OnboardingView.ets 等）与各设置子页面
+    viewmodel/                  AppStore.ets（核心状态容器、统一已完成语义与全站跨页搜索编排）
   resources/
     base/profile/               main_pages.json、university_widget.json
     rawfile/                    实况窗专用图标（course_capsule.png 等）
 server/                         Docker 云推送服务端（src/*.cjs、test/*.test.cjs、README.md）
 watch/                          GT6 手表伴随端独立 JS/FA 工程
 Simulation/                     模拟器辅助配置
-tests/                          手机端 Node 自动化测试（29 个测试文件）
+tests/                          手机端 Node 自动化测试（35 个测试文件）
 tools/                          run-tests.cjs、test-runtime.cjs、check-version.mjs
 ```
 
@@ -92,7 +94,7 @@ tools/                          run-tests.cjs、test-runtime.cjs、check-version
 | `chaoxing` | 超星学习通 | 支持 | 支持 | 官方网页、直接账密登录（`DirectLoginService`）或手动 Cookie |
 | `pigai` | 批改网 | 支持 | 支持 | 官方网页、直接账密登录或手动 Cookie |
 | `jw` | 正方教务 | 支持 | 支持 | 官方教务网页填充账密并抓取课表、考试、成绩与执行计划 |
-| `water` | 校园统一认证 | 支持 | 支持 | 官方统一认证网页、自动填充或手动 Cookie（用于水费账单读取） |
+| `water` | 校园统一认证 | 支持 | 支持 | 官方统一认证网页、自动填充或手动 Cookie（用于水费账单与信息门户 `my.zcst.edu.cn`，支持 CAS 无感换票与 10 分钟静默保活） |
 
 **安全边界**：
 - 账密仅加密存储在用户设备本机，**绝不上传至云推送服务端**。
@@ -104,8 +106,11 @@ tools/                          run-tests.cjs、test-runtime.cjs、check-version
 ## 6. 后台同步、备份与云推送契约
 
 - **后台同步（Work Scheduler）**：`BackgroundSyncAbility.ets` 与 `BackgroundSyncService.ets` 注册周期后台任务（默认间隔 30 分钟，系统最短约束 20 分钟），由系统根据电量与网络条件唤醒，同步待办、课表并触发 `AppStore` 刷新课程实况窗阶段切换。
-- **本地备份**：`BackupService.ets` 支持导出/导入跨设备 JSON / ZIP 备份，兼容非敏感课表、待办、设置与水电缓存；导出时严格剥离 Cookie、账密、Push Token 与 API 密钥。
-- **云推送契约（`contractVersion = 2`）**：
-  - 调用链：`PushTokenHub` → `AppStore.cloudPushRegistration()` → `CloudPushService` (`PUT /v1/devices/:id`) → `server/src/app.cjs` 校验 → `server/src/store.cjs` AES-256-GCM 加密存储 → `Poller` 轮询与 UTC+8 调度 → Push Kit V3。
+- **本地备份与跨端云同步**：
+  - `BackupService.ets` 支持导出/导入跨设备 JSON / ZIP 备份，兼容非敏感课表、待办、设置与水电缓存；导出时严格剥离 Cookie、账密、Push Token 与 API 密钥；导入备份时自动重置本地云同步游标并关闭云同步开关避免误覆盖。
+  - `CloudSyncService.ets` 提供可选的自建跨端事项云同步（`/v1/health`、`/v1/sync`），面向 Windows / Android / HarmonyOS 双向同步自建待办（`manual_todo`）与本地勾选/星标/我的一天标记（`local_flag`），支持墓碑删除与 2.5 秒防抖自动续推；同步状态（`cloud_sync_state`）持久化至 RDB，同步 Token（`cloud_sync_token`）仅加密保存于本机 Asset Store。
+- **云推送与统一云服务端对齐（`2026-12-19` 基线 / Push v3）**：
+  - 调用链：`PushTokenHub` → `AppStore.cloudPushRegistration()` → `CloudPushService` (`PUT/PATCH /v1/devices/:id`) → `server/src/app.cjs` 或主仓统一 `cloud-server` → `AES-256-GCM` 加密存储 → `Poller` 轮询与 UTC+8 调度 → Push Kit V3。
+  - `CloudAccountService.ets` 与 `CloudPushService.ets` 已对齐主仓统一云服务端 `cloud-server` 协议：支持云账号注册审批（`/v1/auth/register` / `claim`）、账密登录/配对码/设备治理、个人资料与自定义头像同步（`ETag` 缓存与 `PUT/DELETE` 头像）、`pushEnabled` / `pushCategory` / `pushProfile` 策略、离线通知收件箱增量拉取（`/v1/notifications?since=`）以及 SSE 事件（`notification`、`profile_updated`、`push_token_invalid` 自动续期上报）。
   - 服务端限制：请求体上限 `2 MB`、待办 ≤ `2000` 项、课程 ≤ `500` 项、节次 ≤ `30` 项、完成状态 ID 数组 ≤ `10000` 个；仅含本地待办或课表也可单独启用云推送提醒。
   - 完整部署步骤、环境变量与 HTTP API 定义请参见 [云推送服务端部署与 API 说明](../server/README.md)。

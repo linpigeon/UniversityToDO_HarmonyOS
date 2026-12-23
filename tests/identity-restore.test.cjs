@@ -6,6 +6,9 @@ assert.strictEqual(selectIdentityName('', { jw: '教务姓名', ykt: '雨课堂�
 assert.strictEqual(selectIdentityName('自定义', { jw: '教务姓名' }, {}), '自定义');
 assert.strictEqual(selectIdentityName('', { ykt: '失效账号', chaoxing: '学习通姓名' }, { ykt: false, chaoxing: true }), '学习通姓名');
 assert.strictEqual(selectIdentityName('', { ykt: '失效账号' }, { ykt: false }), 'UniversityToDo');
+assert.strictEqual(selectIdentityName('', { ykt: '失效账号' }, { ykt: false }, 'lin'), 'lin');
+assert.strictEqual(selectIdentityName('自定义昵称', {}, {}, 'lin'), '自定义昵称');
+assert.strictEqual(selectIdentityName('', { jw: '教务姓名' }, {}, 'lin'), '教务姓名');
 (async () => {
   let reminders = false;
   const warnings = await finishRestore(async () => { throw Error('系统故障'); }, async () => { reminders = true; return '通知未启用'; });

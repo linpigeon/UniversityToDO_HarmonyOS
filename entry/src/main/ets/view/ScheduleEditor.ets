@@ -124,7 +124,7 @@ export struct ScheduleEditor {
               this.confirmDelete = false;
             })
 
-          TextInput({ text: this.item.teacher, placeholder: '任课教师（可选）' })
+          TextInput({ text: this.item.teacher, placeholder: '教师（可选）' })
             .fontColor(textPrimary(this.dark()))
             .placeholderColor(textTertiary(this.dark()))
             .fontSize(13)
@@ -135,7 +135,7 @@ export struct ScheduleEditor {
             .backgroundColor(this.inputBg())
             .onChange((value: string) => this.item.teacher = value)
 
-          TextInput({ text: this.item.location, placeholder: '上课地点（可选）' })
+          TextInput({ text: this.item.location, placeholder: '地点（可选）' })
             .fontColor(textPrimary(this.dark()))
             .placeholderColor(textTertiary(this.dark()))
             .fontSize(13)
@@ -225,11 +225,6 @@ export struct ScheduleEditor {
               .fontWeight(FontWeight.Medium)
               .fontColor(textPrimary(this.dark()))
               .width('100%')
-            Text('时间由节次时间表推导，可在课表页右上角的“节次时间表”中统一调整。')
-              .fontSize(10.5)
-              .fontColor(textTertiary(this.dark()))
-              .lineHeight(15)
-              .width('100%')
           }
           .width('100%')
           .padding(14)
@@ -254,7 +249,7 @@ export struct ScheduleEditor {
 
       Row({ space: 10 }) {
         if (this.existing) {
-          Button(this.confirmDelete ? '确认删除？' : '删除', { type: ButtonType.Capsule })
+          Button(this.confirmDelete ? '确认删除' : '删除', { type: ButtonType.Capsule })
             .enabled(!this.saving)
             .height(42)
             .fontSize(13.5)

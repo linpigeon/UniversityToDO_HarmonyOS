@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { AppStore } from '../viewmodel/AppStore';
@@ -20,7 +21,7 @@ export struct ScheduleTextImportView {
   @ObjectLink store: AppStore;
   onClose: () => void = () => {};
   @State private text: string = '';
-  @State private message: string = '可粘贴 CSV/TSV 文本，或选择本地文件';
+  @State private message: string = '';
   @State private busy: boolean = false;
   private closeTimer: number = -1;
   private disposed: boolean = false;
@@ -79,7 +80,7 @@ export struct ScheduleTextImportView {
     const pickerInstance = new picker.DocumentViewPicker(context);
     pickerInstance.select({
       maxSelectNumber: 1,
-      fileSuffixFilters: ['.csv', '.tsv', '.txt']
+      fileSuffixFilters: ['.wakeup_schedule', '.ics', '.csv', '.tsv', '.txt']
     }).then(async (files: string[]): Promise<void> => {
       if (files.length === 0 || this.disposed) {
         return;
@@ -95,6 +96,55 @@ export struct ScheduleTextImportView {
         return;
       }
       this.message = `读取文件失败：${error.message}`;
+    });
+  }
+
+  private exportIcs(): void {
+    if (this.busy) {
+      return;
+    }
+    const content = this.store.exportScheduleIcs();
+    if (content.trim().length === 0) {
+      this.message = '当前没有可导出的课程';
+      return;
+    }
+    this.busy = true;
+    const context = getContext(this) as common.UIAbilityContext;
+    const pickerInstance = new picker.DocumentViewPicker(context);
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, '0')}${now.getDate().toString().padStart(2, '0')}`;
+    pickerInstance.save({
+      newFileNames: [`UniversityTodos-schedule-${stamp}.ics`],
+      fileSuffixChoices: ['日历文件|.ics']
+    }).then(async (targets: string[]): Promise<void> => {
+      if (this.disposed) {
+        return;
+      }
+      if (targets.length === 0) {
+        this.message = '已取消导出';
+        return;
+      }
+      const file = await fs.open(targets[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try {
+        const encoded = new util.TextEncoder().encodeInto(content);
+        await fs.write(file.fd, encoded.buffer);
+      } finally {
+        try {
+          await fs.close(file);
+        } catch (_) {
+        }
+      }
+      if (!this.disposed) {
+        this.message = '已导出 ICS 日历课表';
+      }
+    }).catch((error: Error) => {
+      if (!this.disposed) {
+        this.message = `导出 ICS 失败：${error.message}`;
+      }
+    }).finally(() => {
+      if (!this.disposed) {
+        this.busy = false;
+      }
     });
   }
 
@@ -142,7 +192,7 @@ export struct ScheduleTextImportView {
         .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
         .accessibilityText('返回')
         .onClick(() => this.onClose())
-        Text('CSV / TSV 课表导入')
+        Text('文本导入课表')
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
           .fontColor(this.textColor())
@@ -155,7 +205,7 @@ export struct ScheduleTextImportView {
 
       Column({ space: 12 }) {
         Column() {
-          Text('每行 11 列：课程名、教师、地点、星期、起始节、结束节、起始周、结束周、单双周、开始时间、结束时间。两个时间同时留空时使用节次时间表；支持多行引号、中文星期和 H:mm。')
+          Text('支持 WakeUp（.wakeup_schedule）、iCalendar（.ics）与 11 列 CSV/TSV（课程、教师、地点、星期、起止节、起止周、单双周、起止时间）')
             .fontSize(11.5)
             .fontColor(textSecondary(this.dark()))
             .lineHeight(18)
@@ -188,22 +238,24 @@ export struct ScheduleTextImportView {
         .borderColor(glassHighlightColor(this.dark(), this.immersive()))
         .borderRadius(20)
 
-        Text(this.message)
-          .fontSize(11)
-          .fontColor(this.message.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : textTertiary(this.dark()))
-          .lineHeight(18)
-          .width('100%')
-          .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-          .borderWidth(this.immersive() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-          .borderRadius(12)
-          .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+        if (this.message.length > 0) {
+          Text(this.message)
+            .fontSize(11)
+            .fontColor(this.message.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : textTertiary(this.dark()))
+            .lineHeight(18)
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .borderRadius(12)
+            .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+        }
 
         Row({ space: 10 }) {
-          Button('选择文件', { type: ButtonType.Capsule })
+          Button('选 WakeUp/ICS/CSV', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(42)
-            .fontSize(13.5)
+            .fontSize(12.5)
             .fontColor(this.textColor())
             .borderWidth(this.immersive() ? 0.75 : 0)
             .borderColor(glassHighlightColor(this.dark(), this.immersive()))
@@ -211,7 +263,18 @@ export struct ScheduleTextImportView {
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .enabled(!this.busy)
             .onClick(() => this.chooseFile())
-          Button('校验并导入', { type: ButtonType.Capsule })
+          Button('导出 ICS', { type: ButtonType.Capsule })
+            .height(42)
+            .padding({ left: 16, right: 16 })
+            .fontSize(12.5)
+            .fontColor(accentPrimary(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .enabled(!this.busy)
+            .onClick(() => this.exportIcs())
+          Button('导入', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(42)
             .fontSize(13.5)

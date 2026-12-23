@@ -1,4 +1,5 @@
 import { AppStore } from '../viewmodel/AppStore';
+import { isValidJwUrl } from '../model/AppSettings';
 import { ExamInfo, GradeInfo } from '../model/Academic';
 import { academicYearOptions } from '../service/AcademicPicker';
 import {
@@ -44,6 +45,15 @@ export struct AcademicView {
   @State private tab: number = 0;
   @Link webOpen: boolean;
   @State private message: string = '';
+  @State private manualModalOpen: boolean = false;
+  @State private manualCourseName: string = '';
+  @State private manualExamDate: string = '';
+  @State private manualStartTime: string = '09:00';
+  @State private manualEndTime: string = '11:00';
+  @State private manualLocation: string = '';
+  @State private manualSeatNumber: string = '';
+  @State private manualRemark: string = '';
+  @State private manualError: string = '';
 
   private dark(): boolean {
     return this.store.isDark();
@@ -62,12 +72,82 @@ export struct AcademicView {
   }
 
   private openAcademicWeb(): void {
-    if (!this.store.settings.jwUrl.startsWith('https://')) {
-      this.message = '请先在设置 → 账号中填写教务系统 HTTPS 登录地址';
+    if (!isValidJwUrl(this.store.settings.jwUrl)) {
+      this.message = '请先在设置中填写有效的教务地址';
       return;
     }
     this.message = '';
     this.webOpen = true;
+  }
+
+  private openManualExamModal(): void {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = `${now.getMonth() + 1}`.padStart(2, '0');
+    const dd = `${now.getDate()}`.padStart(2, '0');
+    this.manualCourseName = '';
+    this.manualExamDate = `${yyyy}-${mm}-${dd}`;
+    this.manualStartTime = '09:00';
+    this.manualEndTime = '11:00';
+    this.manualLocation = '';
+    this.manualSeatNumber = '';
+    this.manualRemark = '';
+    this.manualError = '';
+    this.manualModalOpen = true;
+  }
+
+  private parseManualDateTime(dateStr: string, timeStr: string): number {
+    const dMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateStr.trim());
+    const tMatch = /^(\d{1,2}):(\d{2})$/.exec(timeStr.trim());
+    if (dMatch === null || tMatch === null) {
+      return 0;
+    }
+    const y = Number(dMatch[1]);
+    const m = Number(dMatch[2]);
+    const d = Number(dMatch[3]);
+    const hh = Number(tMatch[1]);
+    const min = Number(tMatch[2]);
+    const ts = new Date(y, m - 1, d, hh, min, 0, 0).getTime();
+    return Number.isFinite(ts) ? ts : 0;
+  }
+
+  private submitManualExam(): void {
+    const course = this.manualCourseName.trim();
+    if (course.length === 0) {
+      this.manualError = '请输入课程名称';
+      return;
+    }
+    let startAt = 0;
+    let endAt = 0;
+    if (this.manualExamDate.trim().length > 0) {
+      startAt = this.parseManualDateTime(this.manualExamDate, this.manualStartTime);
+      endAt = this.parseManualDateTime(this.manualExamDate, this.manualEndTime);
+      if (startAt <= 0 || endAt <= startAt) {
+        this.manualError = '请检查日期（YYYY-MM-DD）与起止时间（HH:mm）';
+        return;
+      }
+    }
+    const exam = new ExamInfo();
+    exam.academicYear = this.store.academicYear;
+    exam.semester = this.store.academicSemester;
+    exam.courseName = course;
+    exam.examName = '手动补录';
+    exam.location = this.manualLocation.trim();
+    exam.seatNumber = this.manualSeatNumber.trim();
+    exam.remark = this.manualRemark.trim();
+    exam.startAt = startAt;
+    exam.endAt = endAt;
+    exam.isManual = true;
+    this.store.addManualExam(exam).then((err: string) => {
+      if (err.length > 0) {
+        this.manualError = err;
+        return;
+      }
+      this.manualModalOpen = false;
+      this.tab = 0;
+    }).catch((err: Error) => {
+      this.manualError = err.message;
+    });
   }
 
   private stepAcademicYear(delta: number): void {
@@ -220,7 +300,7 @@ export struct AcademicView {
     const required = this.store.gradeCache.stats.minimumGraduationCredits;
     const earned = this.store.gradeCache.stats.earnedCredits;
     if (required <= 0) {
-      return '暂无最低毕业学分要求数据';
+      return '暂无毕业学分要求';
     }
     const diff = required - earned;
     return diff > 0 ? `距毕业还差 ${diff.toFixed(1)} 学分` : '已达到最低毕业学分';
@@ -246,6 +326,15 @@ export struct AcademicView {
               .maxLines(2)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
+            if (item.isManual) {
+              Text('手动')
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(accentPrimary(this.dark()))
+                .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+                .borderRadius(8)
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+            }
             if (item.retakeFlag === '是') {
               Text('重修')
                 .fontSize(10)
@@ -297,7 +386,7 @@ export struct AcademicView {
         .backgroundColor(borderHairline(this.dark()))
 
       Row({ space: 8 }) {
-        Text([item.location, item.campus].filter((value: string): boolean => value.length > 0).join(' · ') || '考场待公布')
+        Text([item.location, item.campus].filter((value: string): boolean => value.length > 0).join(' · ') || '考场待定')
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
           .fontColor(textPrimary(this.dark()))
@@ -305,7 +394,7 @@ export struct AcademicView {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-        Text(item.seatNumber.length > 0 ? `座号 ${item.seatNumber}` : '座号未注明')
+        Text(item.seatNumber.length > 0 ? `座号 ${item.seatNumber}` : '无座号')
           .fontSize(11)
           .fontWeight(FontWeight.Medium)
           .fontColor(textSecondary(this.dark()))
@@ -322,9 +411,29 @@ export struct AcademicView {
             .borderRadius(8)
             .padding({ left: 8, right: 8, top: 3, bottom: 3 })
         }
+
+        if (item.isManual && item.id.length > 0) {
+          Button('删除', { type: ButtonType.Capsule })
+            .height(24)
+            .fontSize(10.5)
+            .fontColor(overduePrimary(this.dark()))
+            .backgroundColor(this.overdueSoft())
+            .padding({ left: 10, right: 10 })
+            .onClick(() => {
+              this.store.deleteManualExam(item.id).catch(() => {});
+            })
+        }
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+
+      if (item.remark.length > 0) {
+        Text(item.remark)
+          .fontSize(11)
+          .fontColor(textSecondary(this.dark()))
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -341,7 +450,7 @@ export struct AcademicView {
   gradeOverviewHeroCard() {
     Row({ space: 14 }) {
       Column({ space: 6 }) {
-        Text('加权平均绩点')
+        Text('加权绩点')
           .fontSize(12)
           .fontColor(textSecondary(this.dark()))
 
@@ -350,15 +459,10 @@ export struct AcademicView {
           .fontWeight(FontWeight.Bold)
           .fontColor(accentPrimary(this.dark()))
 
-        Row({ space: 10 }) {
-          Text(`均分 ${this.store.gradeCache.stats.averageScore.toFixed(1)}`)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(textPrimary(this.dark()))
-          Text(`已修 ${this.store.gradeCache.stats.earnedCredits.toFixed(1)} 学分`)
-            .fontSize(12)
-            .fontColor(textSecondary(this.dark()))
-        }
+        Text(`均分 ${this.store.gradeCache.stats.averageScore.toFixed(1)}`)
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(textPrimary(this.dark()))
 
         Text(this.remainingGraduationText())
           .fontSize(11)
@@ -539,7 +643,7 @@ export struct AcademicView {
   }
 
   @Builder
-  emptyStateCard(title: string, subtitle: string) {
+  emptyStateCard(title: string) {
     Column({ space: 14 }) {
       Column() {
         SymbolGlyph($r('sys.symbol.calendar_badge_clock'))
@@ -553,26 +657,10 @@ export struct AcademicView {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
 
-      Column({ space: 4 }) {
-        Text(title)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(textPrimary(this.dark()))
-        Text(subtitle)
-          .fontSize(12)
-          .fontColor(textTertiary(this.dark()))
-          .textAlign(TextAlign.Center)
-      }
-      .alignItems(HorizontalAlign.Center)
-
-      Button('打开教务页面同步', { type: ButtonType.Capsule })
-        .height(40)
-        .fontSize(13)
+      Text(title)
+        .fontSize(15)
         .fontWeight(FontWeight.Medium)
-        .fontColor(Color.White)
-        .backgroundColor(accentFill(this.dark()))
-        .padding({ left: 22, right: 22 })
-        .onClick(() => this.openAcademicWeb())
+        .fontColor(textPrimary(this.dark()))
     }
     .width('100%')
     .padding({ left: 20, right: 20, top: 36, bottom: 36 })
@@ -609,6 +697,38 @@ export struct AcademicView {
             .fontWeight(FontWeight.Bold)
             .fontColor(textPrimary(this.dark()))
             .layoutWeight(1)
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph($r('sys.symbol.magnifyingglass'))
+              .fontSize(17)
+              .fontColor([textPrimary(this.dark())])
+          }
+          .width(36)
+          .height(36)
+          .backgroundColor(controlBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .accessibilityText('全站搜索')
+          .accessibilityDescription('全站搜索')
+          .onClick(() => this.store.beginGlobalSearch(''))
+
+          if (this.tab === 0) {
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(17)
+                .fontColor([textPrimary(this.dark())])
+            }
+            .width(36)
+            .height(36)
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .accessibilityText('添加考试')
+            .accessibilityDescription('手动添加考试')
+            .onClick(() => this.openManualExamModal())
+          }
 
           Button('从教务获取', { type: ButtonType.Capsule })
             .height(36)
@@ -729,12 +849,6 @@ export struct AcademicView {
         .width('100%')
         .padding({ left: 16, right: 16, bottom: 8 })
 
-        Text('学年和学期仅用于筛选；从教务获取时会保存全部学期的考试和成绩。')
-          .fontSize(10.5)
-          .fontColor(textTertiary(this.dark()))
-          .width('100%')
-          .padding({ left: 16, right: 16, bottom: 6 })
-
         if (this.message.length > 0) {
           Text(this.message)
             .fontSize(11.5)
@@ -747,25 +861,19 @@ export struct AcademicView {
           Column({ space: 12 }) {
             if (this.tab === 0) {
               if (this.store.visibleExams().length === 0) {
-                this.emptyStateCard(
-                  '当前筛选学期暂无考试缓存',
-                  '登录正方教务系统后，将自动同步本学期与往期考试安排'
-                )
+                this.emptyStateCard('当前学期暂无考试')
               } else {
                 ForEach(this.store.visibleExams(), (item: ExamInfo, index: number) => {
                   this.examCard(item)
                 }, (item: ExamInfo, index: number) =>
-                  `${index}-${item.academicYear}-${item.semester}-${item.courseCode}-${item.courseName}-` +
+                  `${index}-${item.id}-${item.isManual ? 1 : 0}-${item.academicYear}-${item.semester}-${item.courseCode}-${item.courseName}-` +
                   `${item.examName}-${item.startAt}-${item.location}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
               }
             } else {
               this.gradeOverviewHeroCard()
 
               if (this.store.visibleGrades().length === 0) {
-                this.emptyStateCard(
-                  '当前筛选学期暂无成绩缓存',
-                  '点击下方按钮从教务系统获取当前及历史学期成绩'
-                )
+                this.emptyStateCard('当前学期暂无成绩')
               } else {
                 this.gradeDistributionCard(this.store.visibleGrades())
 
@@ -786,6 +894,116 @@ export struct AcademicView {
       }
       .width('100%')
       .height('100%')
+
+      if (this.manualModalOpen) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('rgba(15, 23, 42, 0.45)')
+            .onClick(() => this.manualModalOpen = false)
+
+          Column({ space: 10 }) {
+            Row() {
+              Text('添加考试')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(textPrimary(this.dark()))
+                .layoutWeight(1)
+              Button('关闭', { type: ButtonType.Capsule })
+                .height(28)
+                .fontSize(11)
+                .fontColor(textSecondary(this.dark()))
+                .backgroundColor(controlBg(this.dark(), this.immersive()))
+                .onClick(() => this.manualModalOpen = false)
+            }
+            .width('100%')
+
+            TextInput({ placeholder: '课程名称（必填）', text: this.manualCourseName })
+              .height(40)
+              .fontSize(13.5)
+              .backgroundColor(this.surfaceSub())
+              .borderRadius(12)
+              .onChange((val: string) => this.manualCourseName = val)
+
+            TextInput({ placeholder: '考试日期（如 2026-06-20）', text: this.manualExamDate })
+              .height(40)
+              .fontSize(13.5)
+              .backgroundColor(this.surfaceSub())
+              .borderRadius(12)
+              .onChange((val: string) => this.manualExamDate = val)
+
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '开始 09:00', text: this.manualStartTime })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13.5)
+                .backgroundColor(this.surfaceSub())
+                .borderRadius(12)
+                .onChange((val: string) => this.manualStartTime = val)
+              TextInput({ placeholder: '结束 11:00', text: this.manualEndTime })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13.5)
+                .backgroundColor(this.surfaceSub())
+                .borderRadius(12)
+                .onChange((val: string) => this.manualEndTime = val)
+            }
+            .width('100%')
+
+            Row({ space: 8 }) {
+              TextInput({ placeholder: '考试地点', text: this.manualLocation })
+                .layoutWeight(2)
+                .height(40)
+                .fontSize(13.5)
+                .backgroundColor(this.surfaceSub())
+                .borderRadius(12)
+                .onChange((val: string) => this.manualLocation = val)
+              TextInput({ placeholder: '座号', text: this.manualSeatNumber })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13.5)
+                .backgroundColor(this.surfaceSub())
+                .borderRadius(12)
+                .onChange((val: string) => this.manualSeatNumber = val)
+            }
+            .width('100%')
+
+            TextInput({ placeholder: '备注（选填）', text: this.manualRemark })
+              .height(40)
+              .fontSize(13.5)
+              .backgroundColor(this.surfaceSub())
+              .borderRadius(12)
+              .onChange((val: string) => this.manualRemark = val)
+
+            if (this.manualError.length > 0) {
+              Text(this.manualError)
+                .fontSize(11.5)
+                .fontColor(overduePrimary(this.dark()))
+                .width('100%')
+            }
+
+            Button('保存考试', { type: ButtonType.Capsule })
+              .width('100%')
+              .height(40)
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor(accentFill(this.dark()))
+              .onClick(() => this.submitManualExam())
+          }
+          .width('88%')
+          .constraintSize({ maxWidth: 420 })
+          .padding(16)
+          .backgroundColor(cardBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .borderRadius(20)
+          .borderWidth(this.immersive() ? 0.75 : 0)
+          .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+        }
+        .width('100%')
+        .height('100%')
+      }
 
       if (this.webOpen) {
         AcademicWebView({

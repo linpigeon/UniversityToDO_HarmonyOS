@@ -9,6 +9,9 @@ struct TodoWidgetCard {
   @LocalStorageProp('tab') private tab: string = 'myday';
   @LocalStorageProp('dark') private dark: boolean = false;
   @LocalStorageProp('dimension') private dimension: number = 4;
+  @LocalStorageProp('dateLabel') private dateLabel: string = '';
+  @LocalStorageProp('totalCount') private totalCount: number = 0;
+  @LocalStorageProp('overdueCount') private overdueCount: number = 0;
   @State private menuOpen: boolean = false;
 
   private textColor(): string {
@@ -23,6 +26,48 @@ struct TodoWidgetCard {
     return this.dark ? '#75ACFF' : '#1B58C4';
   }
 
+  private cardSurface(): string {
+    return this.dark ? '#1FFFFFFF' : '#D9FFFFFF';
+  }
+
+  private cardBorder(): string {
+    return this.dark ? '#24FFFFFF' : '#E6FFFFFF';
+  }
+
+  private overdueFg(): string {
+    return this.dark ? '#FF949D' : '#A81E12';
+  }
+
+  private overdueBg(): string {
+    return this.dark ? '#38FF6B78' : '#FDE7E9';
+  }
+
+  private chipBg(): string {
+    return this.dark ? '#2675ACFF' : '#1A1B58C4';
+  }
+
+  private footerBarBg(): string {
+    return this.dark ? '#2675ACFF' : '#1A1B58C4';
+  }
+
+  private sourceBg(): string {
+    return this.dark ? '#26FFFFFF' : '#121B1B1B';
+  }
+
+  private starColor(): string {
+    return this.dark ? '#FFD166' : '#B8620A';
+  }
+
+  private tabDotColor(target: string = this.tab): string {
+    if (target === 'planned') {
+      return this.dark ? '#F5B041' : '#B8620A';
+    }
+    if (target === 'announcement') {
+      return this.dark ? '#52E3C7' : '#085E4C';
+    }
+    return this.accentColor();
+  }
+
   private title(): string {
     if (this.tab === 'planned') {
       return '计划内';
@@ -30,15 +75,19 @@ struct TodoWidgetCard {
     return this.tab === 'announcement' ? '公告' : '我的一天';
   }
 
-  private compact(): boolean {
-    return this.dimension !== 4;
+  private displayCount(): number {
+    return this.totalCount > 0 ? this.totalCount : this.items.length;
   }
 
-  private visibleCount(): number {
+  private footerLabel(): string {
+    const count = this.displayCount();
     if (this.dimension === 2) {
-      return 1;
+      return count > 0 ? `共 ${count} 项 · 查看 ›` : `查看${this.title()} ›`;
     }
-    return this.dimension === 3 ? 2 : 3;
+    if (this.dimension === 4 && count > 0) {
+      return `查看${this.title()}（共 ${count} 项） ›`;
+    }
+    return `查看${this.title()} ›`;
   }
 
   private switchTab(target: string): void {
@@ -51,100 +100,312 @@ struct TodoWidgetCard {
 
   @Builder
   menuOption(target: string, label: string) {
-    Button(label)
-      .fontSize(13)
-      .fontColor(this.tab === target ? this.accentColor() : this.textColor())
-      .fontWeight(this.tab === target ? FontWeight.Medium : FontWeight.Normal)
-      .backgroundColor(Color.Transparent)
-      .width('100%')
-      .height(30)
-      .onClick(() => this.switchTab(target))
-  }
-
-  @Builder
-  todoLine(item: WidgetTodo) {
-    Row({ space: 6 }) {
-      Column({ space: 2 }) {
-        Text(item.title)
-          .fontSize(13)
-          .fontColor(this.textColor())
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        if (!this.compact()) {
-          Text(item.detail)
-            .fontSize(10)
-            .fontColor(this.secondaryColor())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
+    Row({ space: 7 }) {
+      Column()
+        .width(6)
+        .height(6)
+        .borderRadius(3)
+        .backgroundColor(this.tabDotColor(target))
+      Text(label)
+        .fontSize(13)
+        .fontColor(this.tab === target ? this.accentColor() : this.textColor())
+        .fontWeight(this.tab === target ? FontWeight.Medium : FontWeight.Normal)
+        .layoutWeight(1)
+      if (this.tab === target) {
+        Text('✓')
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.accentColor())
       }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      Text('›')
-        .fontSize(18)
-        .fontColor(this.secondaryColor())
     }
     .width('100%')
-    .padding({ left: 8, right: 6, top: 5, bottom: 5 })
-    .borderRadius(8)
-    .backgroundColor(this.dark ? '#18FFFFFF' : '#80FFFFFF')
-    .onClick(() => {
-      postCardAction(this, {
-        action: 'router',
-        abilityName: 'EntryAbility',
-        params: { target: `todo:${item.id}` }
-      });
-    })
+    .height(32)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(9)
+    .backgroundColor(this.tab === target ? this.chipBg() : Color.Transparent)
+    .alignItems(VerticalAlign.Center)
+    .onClick(() => this.switchTab(target))
   }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Column({ space: this.compact() ? 4 : 8 }) {
-        Row() {
-          Row({ space: 4 }) {
+      Column({ space: this.dimension === 2 ? 4 : (this.dimension === 3 ? 5 : 8) }) {
+        Row({ space: 6 }) {
+          Row({ space: 5 }) {
+            Column()
+              .width(6)
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor(this.tabDotColor())
             Text(this.title())
-              .fontSize(this.compact() ? 15 : 17)
-              .fontWeight(FontWeight.Medium)
+              .fontSize(this.dimension === 4 ? 13.5 : 12.5)
+              .fontWeight(FontWeight.Bold)
               .fontColor(this.textColor())
+              .maxLines(1)
             Text('▾')
-              .fontSize(13)
+              .fontSize(11)
               .fontColor(this.secondaryColor())
           }
-          .height(24)
-          .padding({ top: 0, bottom: 0 })
-          .onClick(() => this.menuOpen = !this.menuOpen)
+          .height(this.dimension === 4 ? 26 : 23)
+          .padding({ left: 8, right: 8 })
+          .borderRadius(12)
+          .backgroundColor(this.chipBg())
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.menuOpen = !this.menuOpen;
+          })
+
+          if (this.dimension === 4 && this.dateLabel.length > 0 && this.overdueCount === 0) {
+            Text(this.dateLabel)
+              .fontSize(10.5)
+              .fontColor(this.secondaryColor())
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+
           Blank()
-          Button(this.compact() ? '↻' : '刷新')
-            .fontSize(this.compact() ? 14 : 12)
+
+          if (this.dimension !== 2) {
+            if (this.overdueCount > 0 && this.tab !== 'announcement') {
+              Text(`${this.overdueCount} 逾期`)
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.overdueFg())
+                .backgroundColor(this.overdueBg())
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .borderRadius(10)
+                .maxLines(1)
+            }
+            if (this.dimension === 4 || this.overdueCount === 0 || this.tab === 'announcement') {
+              Text(`${this.displayCount()} 项`)
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.accentColor())
+                .backgroundColor(this.chipBg())
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .borderRadius(10)
+                .maxLines(1)
+            }
+          }
+
+          Button(this.dimension === 4 ? '↻ 刷新' : '↻')
+            .fontSize(this.dimension === 4 ? 11.5 : 13)
+            .fontWeight(FontWeight.Medium)
             .fontColor(this.accentColor())
-            .backgroundColor(Color.Transparent)
-            .height(24)
-            .padding({ left: 6, right: 6, top: 0, bottom: 0 })
+            .backgroundColor(this.chipBg())
+            .height(this.dimension === 4 ? 24 : 22)
+            .borderRadius(12)
+            .padding({ left: this.dimension === 4 ? 9 : 7, right: this.dimension === 4 ? 9 : 7, top: 0, bottom: 0 })
             .onClick(() => this.switchTab(this.tab))
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         if (this.items.length === 0) {
-          Text(this.tab === 'announcement' ? '暂无公告' : '暂无待办')
-            .fontSize(12)
-            .fontColor(this.secondaryColor())
-            .width('100%')
+          Column({ space: this.dimension === 2 ? 6 : 8 }) {
+            Column() {
+              Text('✓')
+                .fontSize(this.dimension === 2 ? 15 : 18)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.tab === 'announcement'
+                  ? (this.dark ? '#52E3C7' : '#085E4C')
+                  : this.accentColor())
+            }
+            .width(this.dimension === 2 ? 32 : 40)
+            .height(this.dimension === 2 ? 32 : 40)
+            .borderRadius(20)
+            .backgroundColor(this.tab === 'announcement'
+              ? (this.dark ? '#2652E3C7' : '#E0F5EA')
+              : this.chipBg())
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+
+            Text(this.tab === 'announcement' ? '暂无公告' : '暂无待办事项')
+              .fontSize(this.dimension === 2 ? 12.5 : 13.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.textColor())
+              .maxLines(1)
+            if (this.dimension !== 2) {
+              Text('一切井井有条，点击下方查看全部')
+                .fontSize(11)
+                .fontColor(this.secondaryColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+        } else if (this.dimension === 2) {
+          Row({ space: 8 }) {
+            Column()
+              .width(3.5)
+              .height(34)
+              .borderRadius(2)
+              .backgroundColor(this.items[0].accent || this.accentColor())
+
+            Column({ space: 2 }) {
+              Row({ space: 4 }) {
+                Text(this.items[0].source || '事项')
+                  .fontSize(9)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.secondaryColor())
+                  .backgroundColor(this.sourceBg())
+                  .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                  .borderRadius(5)
+                  .maxLines(1)
+                Blank()
+                if (this.items[0].unread) {
+                  Column()
+                    .width(6)
+                    .height(6)
+                    .borderRadius(3)
+                    .backgroundColor(this.accentColor())
+                }
+                if (this.items[0].starred) {
+                  Text('★')
+                    .fontSize(11)
+                    .fontColor(this.starColor())
+                }
+              }
+              .width('100%')
+              .alignItems(VerticalAlign.Center)
+
+              Text(this.items[0].title)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textColor())
+                .maxLines(2)
+                .lineHeight(14.5)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+
+              Text(this.items[0].detail)
+                .fontSize(9.5)
+                .lineHeight(12)
+                .fontWeight(this.items[0].overdue ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.items[0].overdue ? this.overdueFg() : this.secondaryColor())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .padding({ left: 7, right: 7, top: 5, bottom: 5 })
+          .borderRadius(12)
+          .backgroundColor(this.cardSurface())
+          .border({ width: 0.75, color: this.cardBorder() })
+          .clip(true)
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            postCardAction(this, {
+              action: 'router',
+              abilityName: 'EntryAbility',
+              params: { target: `todo:${this.items[0].id}` }
+            });
+          })
         } else {
-          ForEach(this.items.slice(0, this.visibleCount()), (item: WidgetTodo) => {
-            this.todoLine(item)
-          }, (item: WidgetTodo) => item.id)
+          List({ space: this.dimension === 3 ? 4 : 7 }) {
+            ForEach(this.items, (item: WidgetTodo) => {
+              ListItem() {
+                Row({ space: 8 }) {
+                  Column()
+                    .width(3.5)
+                    .height(this.dimension === 3 ? 26 : 36)
+                    .borderRadius(2)
+                    .backgroundColor(item.accent || this.accentColor())
+
+                  Column({ space: this.dimension === 3 ? 1.5 : 3 }) {
+                    Row({ space: 4 }) {
+                      if (item.unread) {
+                        Column()
+                          .width(6)
+                          .height(6)
+                          .borderRadius(3)
+                          .backgroundColor(this.accentColor())
+                      }
+                      if (item.starred) {
+                        Text('★')
+                          .fontSize(11)
+                          .fontColor(this.starColor())
+                      }
+                      Text(item.title)
+                        .fontSize(this.dimension === 3 ? 12.5 : 13)
+                        .lineHeight(this.dimension === 3 ? 15 : 17)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.textColor())
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+
+                    Row({ space: 6 }) {
+                      Text(item.source || '事项')
+                        .fontSize(this.dimension === 3 ? 9 : 9.5)
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(this.secondaryColor())
+                        .backgroundColor(this.sourceBg())
+                        .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                        .borderRadius(5)
+                        .maxLines(1)
+                      Text(item.detail)
+                        .fontSize(this.dimension === 3 ? 10 : 10.5)
+                        .lineHeight(this.dimension === 3 ? 12.5 : 14)
+                        .fontWeight(item.overdue ? FontWeight.Bold : FontWeight.Normal)
+                        .fontColor(item.overdue ? this.overdueFg() : this.secondaryColor())
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                    }
+                    .width('100%')
+                    .alignItems(VerticalAlign.Center)
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  Text('›')
+                    .fontSize(16)
+                    .fontColor(this.secondaryColor())
+                }
+                .width('100%')
+                .padding(this.dimension === 3
+                  ? { left: 8, right: 8, top: 4, bottom: 4 }
+                  : { left: 10, right: 9, top: 7, bottom: 7 })
+                .borderRadius(this.dimension === 3 ? 10 : 12)
+                .backgroundColor(this.cardSurface())
+                .border({ width: 0.75, color: this.cardBorder() })
+                .clip(true)
+                .alignItems(VerticalAlign.Center)
+                .onClick(() => {
+                  postCardAction(this, {
+                    action: 'router',
+                    abilityName: 'EntryAbility',
+                    params: { target: `todo:${item.id}` }
+                  });
+                })
+              }
+              .width('100%')
+            }, (item: WidgetTodo) => `${item.id}_${item.overdue}_${item.starred}_${item.unread}_${item.accent}_${this.dark}_${this.dimension}`)
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .scrollBar(BarState.Off)
         }
 
-        Blank()
-
-        Button(`查看${this.title()}`)
-          .fontSize(11)
+        Button(this.footerLabel())
+          .fontSize(this.dimension === 4 ? 11.5 : 10.5)
+          .fontWeight(FontWeight.Medium)
           .fontColor(this.accentColor())
-          .backgroundColor(Color.Transparent)
+          .backgroundColor(this.footerBarBg())
           .width('100%')
-          .height(22)
+          .height(this.dimension === 2 ? 21 : (this.dimension === 3 ? 22 : 28))
+          .borderRadius(14)
           .padding(0)
           .onClick(() => {
             postCardAction(this, {
@@ -156,10 +417,12 @@ struct TodoWidgetCard {
       }
       .width('100%')
       .height('100%')
-      .padding(this.compact() ? 10 : 14)
+      .padding(this.dimension === 2 ? 8 : (this.dimension === 3 ? { left: 10, right: 10, top: 8, bottom: 8 } : 14))
       .linearGradient({
         angle: 145,
-        colors: this.dark ? [['#172033', 0], ['#232323', 0.65], ['#241E2D', 1]] : [['#EAF3FF', 0], ['#FAF9F8', 0.65], ['#F6F1FC', 1]]
+        colors: this.dark
+          ? [['#141D30', 0], ['#1C202B', 0.55], ['#221B2E', 1]]
+          : [['#E8F2FF', 0], ['#F7FAFF', 0.55], ['#F3EEFD', 1]]
       })
 
       if (this.menuOpen) {
@@ -167,19 +430,22 @@ struct TodoWidgetCard {
           .width('100%')
           .height('100%')
           .backgroundColor(Color.Transparent)
-          .onClick(() => this.menuOpen = false)
+          .onClick(() => {
+            this.menuOpen = false;
+          })
 
-        Column({ space: 0 }) {
+        Column({ space: 2 }) {
           this.menuOption('myday', '我的一天')
           this.menuOption('planned', '计划内')
           this.menuOption('announcement', '公告')
         }
-        .width(136)
-        .padding(4)
-        .margin({ left: 8, top: 38 })
-        .borderRadius(12)
-        .backgroundColor(this.dark ? '#F2323232' : '#F2FFFFFF')
-        .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
+        .width(146)
+        .padding(5)
+        .margin({ left: 10, top: 40 })
+        .borderRadius(14)
+        .backgroundColor(this.dark ? '#F5262B36' : '#F5FFFFFF')
+        .border({ width: 0.75, color: this.cardBorder() })
+        .shadow({ radius: 14, color: '#2E000000', offsetY: 4 })
       }
     }
     .width('100%')

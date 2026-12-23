@@ -26,22 +26,38 @@ import { cookieValue } from '../service/NetworkClient';
 import { WaterService } from '../service/WaterService';
 import { waterLoginScript } from '../service/WaterLoginScript';
 import { WebSessionService } from '../service/WebSessionService';
+import { DEFAULT_YKT_BASE_URL, normalizeYktBaseUrl } from '../model/AppSettings';
+import { CAMPUS_SSO_URLS, isPollutedSsoUrl } from '../service/CookieJar';
 
-function loginUrls(source: string): string[] {
-  if (source === 'water') return [WaterService.pageUrl, 'https://sos.zcst.edu.cn/'];
-  return [loginUrl(source)];
+export function yktSiteTitle(yktBaseUrl: string): string {
+  const base = normalizeYktBaseUrl(yktBaseUrl);
+  if (base.indexOf('changjiang.yuketang.cn') >= 0) {
+    return '长江雨课堂';
+  }
+  if (base.indexOf('pro.yuketang.cn') >= 0) {
+    return '荷塘雨课堂';
+  }
+  if (base.indexOf('huanghe.yuketang.cn') >= 0) {
+    return '黄河雨课堂';
+  }
+  return '雨课堂';
 }
 
-function loginUrl(source: string): string {
+function loginUrls(source: string, yktBaseUrl: string = DEFAULT_YKT_BASE_URL): string[] {
+  if (source === 'water') return CAMPUS_SSO_URLS;
+  return [loginUrl(source, yktBaseUrl)];
+}
+
+function loginUrl(source: string, yktBaseUrl: string = DEFAULT_YKT_BASE_URL): string {
   if (source === 'water') return WaterService.pageUrl;
-  if (source === 'ykt') return 'https://changjiang.yuketang.cn/web?ykt_ai_login';
+  if (source === 'ykt') return `${normalizeYktBaseUrl(yktBaseUrl)}/web?ykt_ai_login`;
   if (source === 'chaoxing') return 'https://passport2.chaoxing.com/login?loginType=4&newversion=true&refer=https://i.chaoxing.com';
   return 'https://www.pigai.org/';
 }
 
-function sourceName(source: string): string {
+function sourceName(source: string, yktBaseUrl: string = DEFAULT_YKT_BASE_URL): string {
   if (source === 'water') return '统一认证';
-  if (source === 'ykt') return '长江雨课堂';
+  if (source === 'ykt') return yktSiteTitle(yktBaseUrl);
   if (source === 'chaoxing') return '学习通';
   return '批改网';
 }
@@ -52,17 +68,20 @@ function validCookie(source: string, cookie: string): boolean {
   return cookie.trim().length > 0;
 }
 
-export function clearSourceCookies(source: string): void {
+export function clearSourceCookies(source: string, yktBaseUrl: string = DEFAULT_YKT_BASE_URL): void {
   try {
-    const urls = loginUrls(source);
+    const urls = loginUrls(source, yktBaseUrl);
     if (source === 'water') {
       WebSessionService.clear(urls);
       return;
     }
     const url = urls[0];
     if (source === 'ykt') {
+      const base = normalizeYktBaseUrl(yktBaseUrl);
       webview.WebCookieManager.configCookieSync(url, 'sessionid=; Max-Age=0; Path=/');
       webview.WebCookieManager.configCookieSync(url, 'csrftoken=; Max-Age=0; Path=/');
+      webview.WebCookieManager.configCookieSync(base, 'sessionid=; Max-Age=0; Path=/');
+      webview.WebCookieManager.configCookieSync(base, 'csrftoken=; Max-Age=0; Path=/');
     } else if (source === 'chaoxing') {
       webview.WebCookieManager.configCookieSync(url, '_uid=; Max-Age=0; Path=/');
       webview.WebCookieManager.configCookieSync('https://i.chaoxing.com', '_uid=; Max-Age=0; Path=/');
@@ -100,9 +119,20 @@ export struct AccountLoginView {
     return this.store.useImmersiveGlass();
   }
 
+  private currentLoginUrl(): string {
+    return loginUrl(this.source, this.store.settings.yktBaseUrl);
+  }
+
   aboutToAppear(): void {
     if (this.source === 'water') {
       WebSessionService.restore(loginUrls(this.source), this.store.sessionForWeb('water'));
+    } else if (this.source === 'ykt' && !this.store.hasSession('ykt')) {
+      const normalized = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
+      if (normalized === DEFAULT_YKT_BASE_URL) {
+        clearSourceCookies('ykt');
+      } else {
+        clearSourceCookies('ykt', normalized);
+      }
     }
   }
 
@@ -137,7 +167,7 @@ export struct AccountLoginView {
         .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
         .accessibilityText('返回')
         .onClick(() => this.onClose())
-        Text(`登录${sourceName(this.source)}`)
+        Text(`登录${sourceName(this.source, this.store.settings.yktBaseUrl)}`)
           .fontSize(18)
           .fontWeight(FontWeight.Medium)
           .fontColor(textPrimary(this.dark()))
@@ -178,7 +208,7 @@ export struct AccountLoginView {
         Scroll() {
           Column({ space: 14 }) {
             Column({ space: 14 }) {
-              Text(this.source === 'ykt' ? '账密仅保存到本机安全存储，登录请在官方页面完成。第三方登录为可选项，可随时返回使用本地待办与课表。' : '可选择将账密保存到本机安全存储；需要验证码时请使用官方页面。第三方登录为可选项，可随时返回使用本地待办与课表。')
+              Text(this.source === 'ykt' ? '账密仅加密存本机；请在官方页面完成登录' : '账密仅加密存本机；需验证码请用官方页面')
                 .fontSize(12)
                 .fontColor(textSecondary(this.dark()))
                 .lineHeight(20)
@@ -204,7 +234,7 @@ export struct AccountLoginView {
                 .type(InputType.Password)
                 .onChange((value: string) => this.passwordInput = value)
                 .enabled(!this.credentialBusy)
-              Button('加密保存账密', { type: ButtonType.Capsule })
+              Button('保存账密', { type: ButtonType.Capsule })
                 .width('100%')
                 .height(42)
                 .fontSize(14)
@@ -214,7 +244,7 @@ export struct AccountLoginView {
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.saveCredential())
               if (this.source !== 'ykt') {
-                Button('使用已保存账密登录', { type: ButtonType.Capsule })
+                Button('自动登录', { type: ButtonType.Capsule })
                   .width('100%')
                   .height(42)
                   .fontSize(14)
@@ -226,7 +256,7 @@ export struct AccountLoginView {
                   .enabled(!this.credentialBusy)
                   .onClick(() => this.directLogin())
               }
-              Button('删除已保存账密', { type: ButtonType.Capsule })
+              Button('删除账密', { type: ButtonType.Capsule })
                 .width('100%')
                 .height(42)
                 .fontSize(14)
@@ -234,14 +264,6 @@ export struct AccountLoginView {
                 .backgroundColor(this.dark() ? TodoColors.overdueSoftDark : TodoColors.overdueSoft)
                 .enabled(!this.credentialBusy)
                 .onClick(() => this.removeCredential())
-              Button('暂不登录，返回', { type: ButtonType.Capsule })
-                .width('100%')
-                .height(40)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(textSecondary(this.dark()))
-                .backgroundColor(controlBg(this.dark(), this.immersive()))
-                .onClick(() => this.onClose())
             }
             .width('100%')
             .padding(18)
@@ -269,7 +291,7 @@ export struct AccountLoginView {
       } else if (this.useCookie) {
         Column({ space: 14 }) {
           Column({ space: 14 }) {
-            Text('从浏览器开发者工具复制该平台请求的完整 Cookie 请求头。Cookie 只保存在本机应用数据中；若暂不需要同步，可随时返回使用本地功能。')
+            Text('粘贴平台完整 Cookie（仅存本机）')
               .fontSize(12)
               .fontColor(textSecondary(this.dark()))
               .lineHeight(20)
@@ -294,14 +316,6 @@ export struct AccountLoginView {
               .fontColor(Color.White)
               .backgroundColor(accentFill(this.dark()))
               .onClick(() => this.capture(this.cookieInput))
-            Button('暂不登录，返回', { type: ButtonType.Capsule })
-              .width('100%')
-              .height(40)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(textSecondary(this.dark()))
-              .backgroundColor(controlBg(this.dark(), this.immersive()))
-              .onClick(() => this.onClose())
           }
           .width('100%')
           .padding(18)
@@ -327,7 +341,7 @@ export struct AccountLoginView {
       } else {
         Column() {
           Column() {
-            Web({ src: loginUrl(this.source), controller: this.controller })
+            Web({ src: this.currentLoginUrl(), controller: this.controller })
               .width('100%')
               .height('100%')
               .javaScriptAccess(true)
@@ -371,37 +385,42 @@ export struct AccountLoginView {
                 .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
                 .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
             }
-            Row({ space: 10 }) {
-              Button('暂不登录', { type: ButtonType.Capsule })
-                .height(42)
-                .padding({ left: 16, right: 16 })
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(textSecondary(this.dark()))
-                .borderWidth(this.immersive() ? 0.75 : 0)
-                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-                .backgroundColor(controlBg(this.dark(), this.immersive()))
-                .onClick(() => this.onClose())
-              Button('我已完成登录，保存会话', { type: ButtonType.Capsule })
-                .layoutWeight(1)
-                .height(42)
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(Color.White)
-                .backgroundColor(accentFill(this.dark()))
-                .onClick(() => {
-                  try {
-                    const cookie = this.source === 'water'
-                      ? WebSessionService.capture(loginUrls(this.source))
-                      : webview.WebCookieManager.fetchCookieSync(loginUrl(this.source));
+            Button('完成登录并保存', { type: ButtonType.Capsule })
+              .width('100%')
+              .height(42)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .backgroundColor(accentFill(this.dark()))
+              .onClick(() => {
+                try {
+                  if (this.source === 'water') {
+                    let currentUrl = '';
+                    try {
+                      currentUrl = this.controller.getUrl() ?? '';
+                    } catch (_) {
+                    }
+                    if (currentUrl.trim().length > 0 && isPollutedSsoUrl(currentUrl)) {
+                      this.message = '当前仍在统一认证登录页，请先完成登录再保存会话';
+                      return;
+                    }
+                    const cookie = WebSessionService.captureIncremental(
+                      CAMPUS_SSO_URLS,
+                      this.store.sessionForWeb('water'),
+                      currentUrl,
+                      isPollutedSsoUrl,
+                      'https://mapp.zcst.edu.cn'
+                    );
                     this.capture(cookie);
-                    if (this.source === 'water') WebSessionService.flush();
-                  } catch (_) {
-                    this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
+                    WebSessionService.flush();
+                  } else {
+                    const cookie = webview.WebCookieManager.fetchCookieSync(this.currentLoginUrl());
+                    this.capture(cookie);
                   }
-                })
-            }
-            .width('100%')
+                } catch (_) {
+                  this.message = '暂时无法读取 Cookie，请确认页面加载完成后重试';
+                }
+              })
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 10, bottom: 14 })
@@ -492,6 +511,15 @@ export struct AccountLoginView {
       this.message = this.source === 'pigai'
         ? '没有读到会话 Cookie，请先在官方页面登录'
         : 'Cookie 中缺少有效登录字段，请完成登录或重新复制';
+      return;
+    }
+    if (this.source === 'ykt') {
+      this.message = '登录成功，正在同步…';
+      this.store.adoptYktSessionAndRefresh(cookie)
+        .then(() => this.onClose())
+        .catch((error: Error) => {
+          this.message = `会话保存失败：${error.message}`;
+        });
       return;
     }
     this.store.adoptSession(this.source, cookie).then(() => {

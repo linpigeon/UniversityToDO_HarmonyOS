@@ -193,7 +193,7 @@ export struct PeriodsEditor {
       .width('100%')
       .padding({ bottom: 8 })
 
-      Text('课表按节次显示，课程时间由这里推导。关闭开关即停用该节（00:00-00:00），停用节不显示也不参与时间重叠校验。')
+      Text('关闭开关即停用该节')
         .fontSize(11)
         .fontColor(textTertiary(this.dark()))
         .lineHeight(17)
@@ -201,7 +201,7 @@ export struct PeriodsEditor {
         .margin({ bottom: 10 })
 
       Row({ space: 8 }) {
-        Button('末尾加一节', { type: ButtonType.Capsule })
+        Button('加一节', { type: ButtonType.Capsule })
           .fontSize(11.5)
           .height(36)
           .fontColor(accentPrimary(this.dark()))
@@ -210,7 +210,7 @@ export struct PeriodsEditor {
           .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
           .layoutWeight(1)
           .onClick(() => this.appendSlot())
-        Button('删除最后一节', { type: ButtonType.Capsule })
+        Button('删末节', { type: ButtonType.Capsule })
           .fontSize(11.5)
           .height(36)
           .fontColor(textPrimary(this.dark()))
