@@ -12,6 +12,7 @@ import { TodoItem } from '../model/TodoItem';
 import {
   defaultPeriods,
   NamedTimetable,
+  PeriodScheduleProfile,
   PeriodSlot,
   ScheduleFile,
   ScheduleItem,
@@ -345,6 +346,9 @@ export class AppDatabase {
       ? raw.timetables.map((tt: NamedTimetable) => NamedTimetable.from(tt))
       : [];
     file.activeTimetableId = typeof raw.activeTimetableId === 'string' ? raw.activeTimetableId : '';
+    file.periodSchedules = Array.isArray(raw.periodSchedules)
+      ? raw.periodSchedules.map((p: PeriodScheduleProfile) => PeriodScheduleProfile.from(p))
+      : [];
     return file;
   }
 

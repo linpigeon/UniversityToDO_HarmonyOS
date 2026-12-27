@@ -2,6 +2,12 @@ import { AppStore } from '../viewmodel/AppStore';
 import { TodoItem, TodoKind, TodoPriority, TodoSource, TodoStatus } from '../model/TodoItem';
 import { formatDateTime, remainingText } from '../common/DateUtils';
 import {
+  AnnouncementBadgeColors,
+  announcementCategoryColors,
+  announcementCategoryToLabel,
+  classifyAnnouncement
+} from '../service/AnnouncementClassifier';
+import {
   TodoColors,
   TodoRadius,
   accentFill,
@@ -81,6 +87,14 @@ export struct TodoRow {
     return this.item.subject.length > 0 ? this.item.subject : this.item.courseName;
   }
 
+  private announcementCatLabel(): string {
+    return announcementCategoryToLabel(classifyAnnouncement(this.item));
+  }
+
+  private announcementCatColors(dark: boolean): AnnouncementBadgeColors {
+    return announcementCategoryColors(classifyAnnouncement(this.item), dark);
+  }
+
   private timeDisplayText(now: number): string {
     if (this.item.kind === TodoKind.Announcement) {
       return this.item.publishedAt !== null ? `公告 · ${formatDateTime(this.item.publishedAt)}` : '课程公告';
@@ -93,6 +107,21 @@ export struct TodoRow {
       return `${formatDateTime(due)} · 已完成`;
     }
     return `${formatDateTime(due)} · ${remainingText(due, now)}`;
+  }
+
+  private timeFontWeight(now: number): FontWeight {
+    return this.item.kind !== TodoKind.Announcement && !this.isCompleted() &&
+      this.item.isOverdue(now) ? FontWeight.Medium : FontWeight.Normal;
+  }
+
+  private timeFontColor(now: number): string {
+    if (this.isCompleted()) {
+      return successPrimary(this.store.isDark());
+    }
+    if (this.item.kind !== TodoKind.Announcement && this.item.isOverdue(now)) {
+      return overduePrimary(this.store.isDark());
+    }
+    return textTertiary(this.store.isDark());
   }
 
   private handleToggleDone(): void {
@@ -151,7 +180,7 @@ export struct TodoRow {
         this.handleToggleDone();
       })
 
-      // 中间内容区：第 1 行真实标题，第 2 行平台徽标 + 课程名 + 时间
+      // 中间内容区：第 1 行真实标题；有课程名时第 2 行徽标+课程名、第 3 行时间；无课程名时第 2 行徽标+时间
       Column({ space: 6 }) {
         Text(this.item.title)
           .fontSize(15)
@@ -178,30 +207,46 @@ export struct TodoRow {
             .padding({ left: 7, right: 7, top: 2, bottom: 2 })
             .flexShrink(0)
 
+          if (this.item.kind === TodoKind.Announcement) {
+            Text(this.announcementCatLabel())
+              .fontSize(10.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.announcementCatColors(this.store.isDark()).fg)
+              .backgroundColor(this.announcementCatColors(this.store.isDark()).bg)
+              .borderRadius(999)
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+              .flexShrink(0)
+          }
+
           if (this.courseDisplayName().length > 0) {
             Text(this.courseDisplayName())
               .fontSize(11.5)
               .fontColor(textSecondary(this.store.isDark()))
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: 112 })
+              .layoutWeight(1)
+          } else {
+            Text(this.timeDisplayText(Date.now()))
+              .fontSize(11.5)
+              .fontWeight(this.timeFontWeight(Date.now()))
+              .fontColor(this.timeFontColor(Date.now()))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
           }
-
-          Text(this.timeDisplayText(Date.now()))
-            .fontSize(11.5)
-            .fontWeight(this.item.kind !== TodoKind.Announcement && !this.isCompleted() &&
-              this.item.isOverdue(Date.now()) ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.isCompleted()
-              ? successPrimary(this.store.isDark())
-              : (this.item.kind !== TodoKind.Announcement && this.item.isOverdue(Date.now())
-                ? overduePrimary(this.store.isDark())
-                : textTertiary(this.store.isDark())))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+
+        if (this.courseDisplayName().length > 0) {
+          Text(this.timeDisplayText(Date.now()))
+            .fontSize(11.5)
+            .fontWeight(this.timeFontWeight(Date.now()))
+            .fontColor(this.timeFontColor(Date.now()))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)

@@ -85,10 +85,25 @@ struct Index {
   private areaWidth: number = -1;
   private areaHeight: number = -1;
   private lastStoreTabIndex: number = 0;
-  private tabsController: TabsController = new TabsController();
-  private tabsMounted: boolean = false;
+  private tabsControllerWithUtility: TabsController = new TabsController();
+  private tabsControllerWithoutUtility: TabsController = new TabsController();
+  private lastUtilityTabEnabled: boolean = false;
+  private tabsMountedWithUtility: boolean = false;
+  private tabsMountedWithoutUtility: boolean = false;
   private tabTransitionId: number = 0;
   private disposed: boolean = false;
+
+  private activeTabsController(): TabsController {
+    return this.store.settings.enableUtilityModule
+      ? this.tabsControllerWithUtility
+      : this.tabsControllerWithoutUtility;
+  }
+
+  private isActiveTabsMounted(): boolean {
+    return this.store.settings.enableUtilityModule
+      ? this.tabsMountedWithUtility
+      : this.tabsMountedWithoutUtility;
+  }
 
   aboutToAppear(): void {
     const context = getContext(this) as common.UIAbilityContext;
@@ -96,7 +111,18 @@ struct Index {
     this.updateSystemBars();
     this.store.initialize(context)
       .then(() => {
+        this.lastUtilityTabEnabled = this.store.settings.enableUtilityModule;
         this.flushPendingWidgetTarget();
+        const initialTab = this.bottomTabIndex();
+        this.currentTabIndex = initialTab;
+        this.lastStoreTabIndex = initialTab;
+        this.tabOpacities = [1, 1, 1, 1];
+        this.tabZIndexes = [
+          initialTab === 0 ? 1 : 0,
+          initialTab === 1 ? 1 : 0,
+          initialTab === 2 ? 1 : 0,
+          initialTab === 3 ? 1 : 0
+        ];
         this.onboardingVisible = this.store.needsOnboarding;
         if (this.store.settings.autoCheckUpdates) {
           this.store.checkUpdates().then((source: string) => {
@@ -219,7 +245,7 @@ struct Index {
 
   private hasMobileFullPageOverlay(): boolean {
     return !this.isWide && !this.store.settingsOpen &&
-      (this.store.selectedItem !== null || this.store.selectedNav === 'ppt');
+      (this.store.selectedItem !== null || this.store.selectedNav === 'ppt' || this.store.selectedNav === 'exams');
   }
 
   private settingsTabIndex(): number {
@@ -247,12 +273,28 @@ struct Index {
   }
 
   private syncTabIndexFromStore(): void {
+    const utilityEnabled = this.store.settings.enableUtilityModule;
+    if (utilityEnabled !== this.lastUtilityTabEnabled) {
+      this.lastUtilityTabEnabled = utilityEnabled;
+      this.tabTransitionId++;
+      const target = this.bottomTabIndex();
+      this.currentTabIndex = target;
+      this.lastStoreTabIndex = target;
+      this.tabOpacities = [1, 1, 1, 1];
+      this.tabZIndexes = [
+        target === 0 ? 1 : 0,
+        target === 1 ? 1 : 0,
+        target === 2 ? 1 : 0,
+        target === 3 ? 1 : 0
+      ];
+      return;
+    }
     const target = this.bottomTabIndex();
     if (target !== this.lastStoreTabIndex) {
       this.lastStoreTabIndex = target;
       if (this.currentTabIndex !== target) {
-        if (this.tabsMounted) {
-          this.tabsController.changeIndex(target);
+        if (this.isActiveTabsMounted()) {
+          this.activeTabsController().changeIndex(target);
         } else {
           this.currentTabIndex = target;
           this.tabOpacities = [1, 1, 1, 1];
@@ -328,7 +370,8 @@ struct Index {
   }
 
   private handleTabCustomTransition(from: number, to: number): TabContentAnimatedTransition | undefined {
-    if (from === to || from < 0 || to < 0 || from > 3 || to > 3) {
+    const maxIdx = this.store.settings.enableUtilityModule ? 3 : 2;
+    if (from === to || from < 0 || to < 0 || from > maxIdx || to > maxIdx) {
       return undefined;
     }
     return {
@@ -350,6 +393,7 @@ struct Index {
           onFinish: () => {
             proxy.finishTransition();
             if (txId === this.tabTransitionId) {
+              this.tabOpacities = [1, 1, 1, 1];
               const settledZ = [0, 0, 0, 0];
               settledZ[proxy.to] = 1;
               this.tabZIndexes = settledZ;
@@ -661,112 +705,204 @@ struct Index {
   }
 
   @Builder
+  todoTabBody() {
+    TodoListView({
+      store: this.store,
+      showMenu: true,
+      onMenu: () => this.drawerOpen = true,
+      onSuppressDrawerGesture: () => {
+        this.drawerSuppressAt = Date.now();
+      },
+      onEdit: (item: TodoItem | null) => {
+        this.editorItem = item;
+        this.editorVisible = true;
+      }
+    })
+  }
+
+  @Builder
+  timetableTabBody() {
+    TimetableView({
+      store: this.store,
+      showBack: false,
+      bottomPadding: 88,
+      onBack: () => {
+        this.store.selectNavigation('myday');
+        this.syncTabIndexFromStore();
+      },
+      onEdit: (item: ScheduleItem | null, weekday: number, period: number) => {
+        this.scheduleEditorItem = item;
+        this.scheduleWeekday = weekday;
+        this.schedulePeriod = period;
+        this.scheduleEditorVisible = true;
+      },
+      onImport: () => this.openJwImport(),
+      onImportText: () => this.scheduleTextImportVisible = true,
+      onPeriods: () => this.periodsEditorVisible = true
+    })
+      .width('100%')
+      .height('100%')
+  }
+
+  @Builder
+  utilityTabBody() {
+    UtilityView({
+      store: this.store,
+      bottomPadding: this.waterWebOpen ? 0 : 88,
+      waterWebOpen: $waterWebOpen,
+      onBack: () => {
+        this.store.selectNavigation('myday');
+        this.syncTabIndexFromStore();
+      }
+    })
+  }
+
+  @Builder
+  settingsTabBody() {
+    SettingsView({
+      store: this.store,
+      activeSection: $settingsSection,
+      legalDocVisible: $settingsLegalDocVisible,
+      onBack: () => {
+        this.store.closeSettings();
+        this.syncTabIndexFromStore();
+      },
+      onLogin: (source: string) => this.loginSource = source,
+      onOpenPortal: () => this.portalWebOpen = true,
+      onTutorial: () => this.onboardingVisible = true
+    })
+  }
+
+  @Builder
   mobileTabsContent() {
-    Tabs({ barPosition: BarPosition.End, index: $$this.currentTabIndex, controller: this.tabsController }) {
-      TabContent() {
-        TodoListView({
-          store: this.store,
-          showMenu: true,
-          onMenu: () => this.drawerOpen = true,
-          onSuppressDrawerGesture: () => {
-            this.drawerSuppressAt = Date.now();
-          },
-          onEdit: (item: TodoItem | null) => {
-            this.editorItem = item;
-            this.editorVisible = true;
-          }
-        })
-      }
-      .tabBar(this.makeTabBarStyle($r('sys.symbol.list_bullet'), '事项'))
-      .opacity(this.tabOpacities[0])
-      .zIndex(this.tabZIndexes[0])
-
-      TabContent() {
-        TimetableView({
-          store: this.store,
-          showBack: false,
-          bottomPadding: 88,
-          onBack: () => {
-            this.store.selectNavigation('myday');
-            this.syncTabIndexFromStore();
-          },
-          onEdit: (item: ScheduleItem | null, weekday: number, period: number) => {
-            this.scheduleEditorItem = item;
-            this.scheduleWeekday = weekday;
-            this.schedulePeriod = period;
-            this.scheduleEditorVisible = true;
-          },
-          onImport: () => this.openJwImport(),
-          onImportText: () => this.scheduleTextImportVisible = true,
-          onPeriods: () => this.periodsEditorVisible = true
-        })
-          .width('100%')
-          .height('100%')
-      }
-      .tabBar(this.makeTabBarStyle($r('sys.symbol.square_grid_2x2'), '课表'))
-      .opacity(this.tabOpacities[1])
-      .zIndex(this.tabZIndexes[1])
-
-      if (this.store.settings.enableUtilityModule) {
+    if (this.store.settings.enableUtilityModule) {
+      Tabs({
+        barPosition: BarPosition.End,
+        index: $$this.currentTabIndex,
+        controller: this.tabsControllerWithUtility
+      }) {
         TabContent() {
-          UtilityView({
-            store: this.store,
-            bottomPadding: this.waterWebOpen ? 0 : 88,
-            waterWebOpen: $waterWebOpen,
-            onBack: () => {
-              this.store.selectNavigation('myday');
-              this.syncTabIndexFromStore();
-            }
-          })
+          this.todoTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.list_bullet'), '事项'))
+        .opacity(this.tabOpacities[0])
+        .zIndex(this.tabZIndexes[0])
+
+        TabContent() {
+          this.timetableTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.square_grid_2x2'), '课表'))
+        .opacity(this.tabOpacities[1])
+        .zIndex(this.tabZIndexes[1])
+
+        TabContent() {
+          this.utilityTabBody()
         }
         .tabBar(this.makeTabBarStyle($r('sys.symbol.bolt'), '水电费'))
         .opacity(this.tabOpacities[2])
         .zIndex(this.tabZIndexes[2])
-      }
 
-      TabContent() {
-        SettingsView({
-          store: this.store,
-          activeSection: $settingsSection,
-          legalDocVisible: $settingsLegalDocVisible,
-          onBack: () => {
-            this.store.closeSettings();
-            this.syncTabIndexFromStore();
-          },
-          onLogin: (source: string) => this.loginSource = source,
-          onOpenPortal: () => this.portalWebOpen = true,
-          onTutorial: () => this.onboardingVisible = true
-        })
+        TabContent() {
+          this.settingsTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.gearshape'), '设置'))
+        .opacity(this.tabOpacities[3])
+        .zIndex(this.tabZIndexes[3])
       }
-      .tabBar(this.makeTabBarStyle($r('sys.symbol.gearshape'), '设置'))
-      .opacity(this.tabOpacities[this.settingsTabIndex()])
-      .zIndex(this.tabZIndexes[this.settingsTabIndex()])
+      .width('100%')
+      .height('100%')
+      .vertical(false)
+      .scrollable(false)
+      .barOverlap(true)
+      .barHeight(this.shouldHideMobileTabBar() ? 0 : 58)
+      .barBackgroundColor(this.store.useImmersiveGlass()
+        ? Color.Transparent
+        : navBg(this.store.isDark(), false))
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+      .barFloatingStyle(this.floatingBarStyle())
+      .customContentTransition((from: number, to: number) => this.handleTabCustomTransition(from, to))
+      .onAppear(() => {
+        this.tabsMountedWithUtility = true;
+        this.tabOpacities = [1, 1, 1, 1];
+      })
+      .onDisAppear(() => {
+        this.tabsMountedWithUtility = false;
+      })
+      .onTabBarClick((index: number) => {
+        if (!this.store.settings.enableUtilityModule) {
+          return;
+        }
+        this.applyBottomTabNavigation(index);
+      })
+      .onChange((index: number) => {
+        if (!this.store.settings.enableUtilityModule) {
+          return;
+        }
+        this.currentTabIndex = index;
+        this.applyBottomTabNavigation(index);
+      })
+      .visibility(this.hasMobileFullPageOverlay() ? Visibility.Hidden : Visibility.Visible)
+    } else {
+      Tabs({
+        barPosition: BarPosition.End,
+        index: $$this.currentTabIndex,
+        controller: this.tabsControllerWithoutUtility
+      }) {
+        TabContent() {
+          this.todoTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.list_bullet'), '事项'))
+        .opacity(this.tabOpacities[0])
+        .zIndex(this.tabZIndexes[0])
+
+        TabContent() {
+          this.timetableTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.square_grid_2x2'), '课表'))
+        .opacity(this.tabOpacities[1])
+        .zIndex(this.tabZIndexes[1])
+
+        TabContent() {
+          this.settingsTabBody()
+        }
+        .tabBar(this.makeTabBarStyle($r('sys.symbol.gearshape'), '设置'))
+        .opacity(this.tabOpacities[2])
+        .zIndex(this.tabZIndexes[2])
+      }
+      .width('100%')
+      .height('100%')
+      .vertical(false)
+      .scrollable(false)
+      .barOverlap(true)
+      .barHeight(this.shouldHideMobileTabBar() ? 0 : 58)
+      .barBackgroundColor(this.store.useImmersiveGlass()
+        ? Color.Transparent
+        : navBg(this.store.isDark(), false))
+      .barBackgroundBlurStyle(BlurStyle.NONE)
+      .barFloatingStyle(this.floatingBarStyle())
+      .customContentTransition((from: number, to: number) => this.handleTabCustomTransition(from, to))
+      .onAppear(() => {
+        this.tabsMountedWithoutUtility = true;
+        this.tabOpacities = [1, 1, 1, 1];
+      })
+      .onDisAppear(() => {
+        this.tabsMountedWithoutUtility = false;
+      })
+      .onTabBarClick((index: number) => {
+        if (this.store.settings.enableUtilityModule) {
+          return;
+        }
+        this.applyBottomTabNavigation(index);
+      })
+      .onChange((index: number) => {
+        if (this.store.settings.enableUtilityModule) {
+          return;
+        }
+        this.currentTabIndex = index;
+        this.applyBottomTabNavigation(index);
+      })
+      .visibility(this.hasMobileFullPageOverlay() ? Visibility.Hidden : Visibility.Visible)
     }
-    .width('100%')
-    .height('100%')
-    .vertical(false)
-    .scrollable(false)
-    .barOverlap(true)
-    .barHeight(this.shouldHideMobileTabBar() ? 0 : 58)
-    .barBackgroundColor(this.store.useImmersiveGlass()
-      ? Color.Transparent
-      : navBg(this.store.isDark(), false))
-    .barBackgroundBlurStyle(BlurStyle.NONE)
-    .barFloatingStyle(this.floatingBarStyle())
-    .customContentTransition((from: number, to: number) => this.handleTabCustomTransition(from, to))
-    .onAppear(() => {
-      this.tabsMounted = true;
-      this.tabOpacities = [1, 1, 1, 1];
-    })
-    .onDisAppear(() => {
-      this.tabsMounted = false;
-    })
-    .onTabBarClick((index: number) => this.applyBottomTabNavigation(index))
-    .onChange((index: number) => {
-      this.currentTabIndex = index;
-      this.applyBottomTabNavigation(index);
-    })
-    .visibility(this.hasMobileFullPageOverlay() ? Visibility.Hidden : Visibility.Visible)
   }
 
   build() {
@@ -963,25 +1099,19 @@ struct Index {
               .transition(TransitionEffect.OPACITY
                 .animation({ curve: curves.springMotion(0.36, 0.88) }))
           } else if (!this.store.settingsOpen && this.store.settings.enableJwAcademic && this.store.selectedNav === 'exams') {
-            Column() {
-              AcademicView({
-                store: this.store,
-                bottomPadding: 0,
-                webOpen: $academicWebOpen,
-                onBack: () => {
-                  this.store.selectNavigation('myday');
-                  this.syncTabIndexFromStore();
-                }
-              })
-            }
-            .width('100%')
-            .height('100%')
-            .backgroundColor(this.store.useImmersiveGlass()
-              ? sheetBg(this.store.isDark(), true)
-              : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg))
-            .backgroundBlurStyle(sheetBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-            .transition(TransitionEffect.OPACITY
-              .animation({ curve: curves.springMotion(0.36, 0.88) }))
+            AcademicView({
+              store: this.store,
+              bottomPadding: 0,
+              webOpen: $academicWebOpen,
+              onBack: () => {
+                this.store.selectNavigation('myday');
+                this.syncTabIndexFromStore();
+              }
+            })
+              .width('100%')
+              .height('100%')
+              .transition(TransitionEffect.OPACITY
+                .animation({ curve: curves.springMotion(0.36, 0.88) }))
           } else if (!this.store.settingsOpen && this.store.selectedItem) {
             TodoDetailView({
               store: this.store,
@@ -1019,14 +1149,6 @@ struct Index {
             store: this.store,
             source: this.loginSource,
             onClose: () => this.loginSource = ''
-          })
-            .transition(TransitionEffect.OPACITY
-              .animation({ curve: curves.springMotion(0.36, 0.88) }))
-        }
-        if (this.jwImportVisible) {
-          JwImportView({
-            store: this.store,
-            onClose: () => this.jwImportVisible = false
           })
             .transition(TransitionEffect.OPACITY
               .animation({ curve: curves.springMotion(0.36, 0.88) }))
@@ -1072,7 +1194,9 @@ struct Index {
               detents: [SheetSize.LARGE, SheetSize.MEDIUM],
               dragBar: true,
               showClose: false,
-              backgroundColor: sheetBg(this.store.isDark(), this.store.useImmersiveGlass()),
+              backgroundColor: this.store.useImmersiveGlass()
+                ? (this.store.isDark() ? '#F0101522' : '#F4F2F4F8')
+                : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg),
               blurStyle: sheetBlur(this.store.useImmersiveGlass()),
               onDisappear: () => {
                 this.scheduleEditorVisible = false;
@@ -1086,7 +1210,9 @@ struct Index {
               detents: [SheetSize.LARGE, SheetSize.MEDIUM],
               dragBar: true,
               showClose: false,
-              backgroundColor: sheetBg(this.store.isDark(), this.store.useImmersiveGlass()),
+              backgroundColor: this.store.useImmersiveGlass()
+                ? (this.store.isDark() ? '#F0101522' : '#F4F2F4F8')
+                : (this.store.isDark() ? TodoColors.pageBgDark : TodoColors.pageBg),
               blurStyle: sheetBlur(this.store.useImmersiveGlass()),
               onDisappear: () => {
                 this.periodsEditorVisible = false;
@@ -1100,6 +1226,17 @@ struct Index {
       .width('100%')
       .height('100%')
       .padding({ top: this.safeTop, bottom: this.safeBottom })
+
+      if (this.jwImportVisible) {
+        JwImportView({
+          store: this.store,
+          safeTop: this.safeTop,
+          safeBottom: this.safeBottom,
+          onClose: () => this.jwImportVisible = false
+        })
+          .transition(TransitionEffect.OPACITY
+            .animation({ curve: curves.springMotion(0.36, 0.88) }))
+      }
 
       if (this.drawerOpen && !this.isWide) {
         Column()

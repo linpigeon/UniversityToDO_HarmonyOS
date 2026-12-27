@@ -1,13 +1,18 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { AppStore } from '../viewmodel/AppStore';
 import { isValidJwUrl } from '../model/AppSettings';
 import { ExamInfo, GradeInfo } from '../model/Academic';
-import { academicYearOptions } from '../service/AcademicPicker';
+import { academicYearOptions, parseTermDate, termDateText } from '../service/AcademicPicker';
+import { formatClockTime, parseClockTime } from '../service/TimeIntervalHelper';
 import {
   TodoColors,
+  TodoRadius,
   accentFill,
   accentPrimary,
+  accentSoftBg,
   borderHairline,
   overduePrimary,
+  successPrimary,
   textPrimary,
   textSecondary,
   textTertiary
@@ -194,8 +199,159 @@ export struct AcademicView {
     return `还有 ${diffDays} 天`;
   }
 
-  private isExamFinished(endAt: number): boolean {
-    return endAt > 0 && Date.now() > endAt;
+  private isExamFinished(endAt: number, startAt: number = 0): boolean {
+    if (endAt > 0) {
+      return Date.now() > endAt;
+    }
+    if (startAt > 0) {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      return startAt < todayStart.getTime();
+    }
+    return false;
+  }
+
+  private isExamUrgent(item: ExamInfo): boolean {
+    const label = this.examCountdownText(item.startAt, item.endAt);
+    return label === '今天' || label === '明天';
+  }
+
+  private sortedVisibleExams(): ExamInfo[] {
+    const source = this.store.visibleExams();
+    const upcoming: ExamInfo[] = [];
+    const finished: ExamInfo[] = [];
+    for (const exam of source) {
+      if (this.isExamFinished(exam.endAt, exam.startAt)) {
+        finished.push(exam);
+      } else {
+        upcoming.push(exam);
+      }
+    }
+    upcoming.sort((a: ExamInfo, b: ExamInfo): number => {
+      const aHasTime = a.startAt > 0;
+      const bHasTime = b.startAt > 0;
+      if (aHasTime && bHasTime) {
+        return a.startAt - b.startAt;
+      }
+      if (aHasTime !== bHasTime) {
+        return aHasTime ? -1 : 1;
+      }
+      return a.courseName.localeCompare(b.courseName);
+    });
+    finished.sort((a: ExamInfo, b: ExamInfo): number => b.startAt - a.startAt);
+    return upcoming.concat(finished);
+  }
+
+  private examSubtitle(item: ExamInfo): string {
+    const name = item.examName.trim();
+    if (name.length === 0 || name === '期末考试' || /^\d{4}[-–]\d{4}[-–]?\d?学期?期末考试$/.test(name)) {
+      return '';
+    }
+    return name;
+  }
+
+  private upcomingExamsCount(exams: ExamInfo[]): number {
+    let count = 0;
+    for (const exam of exams) {
+      if (!this.isExamFinished(exam.endAt, exam.startAt)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private nextUpcomingExam(exams: ExamInfo[]): ExamInfo | null {
+    for (const exam of exams) {
+      if (!this.isExamFinished(exam.endAt, exam.startAt)) {
+        return exam;
+      }
+    }
+    return null;
+  }
+
+  private latestTermWithData(forGrade: boolean): number[] | null {
+    let bestYear = 0;
+    let bestSem = 0;
+    let bestScore = -1;
+    const curYear = this.store.academicYear;
+    const curSem = this.store.academicSemester;
+    if (forGrade) {
+      for (const grade of this.store.gradeCache.grades) {
+        if (grade.academicYear <= 0 || grade.semester <= 0) {
+          continue;
+        }
+        if (grade.academicYear === curYear && grade.semester === curSem) {
+          continue;
+        }
+        const score = grade.academicYear * 10 + grade.semester;
+        if (score > bestScore) {
+          bestScore = score;
+          bestYear = grade.academicYear;
+          bestSem = grade.semester;
+        }
+      }
+    } else {
+      for (const exam of this.store.examCache.items) {
+        if (exam.academicYear <= 0 || exam.semester <= 0) {
+          continue;
+        }
+        if (exam.academicYear === curYear && exam.semester === curSem) {
+          continue;
+        }
+        const score = exam.academicYear * 10 + exam.semester;
+        if (score > bestScore) {
+          bestScore = score;
+          bestYear = exam.academicYear;
+          bestSem = exam.semester;
+        }
+      }
+    }
+    return bestScore > 0 ? [bestYear, bestSem] : null;
+  }
+
+  private cardBorderWidth(): number {
+    return this.immersive() ? 0.75 : 0.5;
+  }
+
+  private cardBorderColor(): string {
+    return this.immersive() ? glassHighlightColor(this.dark(), true) : borderHairline(this.dark());
+  }
+
+  private successSoft(): string {
+    return this.dark() ? TodoColors.successSoftDark : TodoColors.successSoft;
+  }
+
+  private openManualDatePicker(): void {
+    const base = parseTermDate(this.manualExamDate) ?? new Date();
+    DatePickerDialog.show({
+      selected: base,
+      onAccept: (value: DatePickerResult) => {
+        const y = value.year ?? base.getFullYear();
+        const m = value.month ?? base.getMonth();
+        const d = value.day ?? base.getDate();
+        const text = termDateText(y, m, d);
+        if (text.length > 0) {
+          this.manualExamDate = text;
+        }
+      }
+    });
+  }
+
+  private openManualTimePicker(isStart: boolean): void {
+    const current = isStart ? this.manualStartTime : this.manualEndTime;
+    const fallbackHour = isStart ? 9 : 11;
+    TimePickerDialog.show({
+      selected: parseClockTime(current, fallbackHour, 0),
+      useMilitaryTime: true,
+      onAccept: (value: TimePickerResult) => {
+        const hhmm = formatClockTime(value.hour ?? fallbackHour, value.minute ?? 0);
+        if (isStart) {
+          this.manualStartTime = hhmm;
+        } else {
+          this.manualEndTime = hhmm;
+        }
+      }
+    });
   }
 
   private isGradeFailing(item: GradeInfo): boolean {
@@ -314,9 +470,69 @@ export struct AcademicView {
   }
 
   @Builder
+  examSummaryBar(exams: ExamInfo[]) {
+    Row({ space: 8 }) {
+      Row({ space: 6 }) {
+        Text(`共 ${exams.length} 门`)
+          .fontSize(12)
+          .fontColor(textSecondary(this.dark()))
+        Text('·')
+          .fontSize(12)
+          .fontColor(textTertiary(this.dark()))
+        Text(`待考 ${this.upcomingExamsCount(exams)}`)
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(accentPrimary(this.dark()))
+        Text('·')
+          .fontSize(12)
+          .fontColor(textTertiary(this.dark()))
+        Text(`已结束 ${exams.length - this.upcomingExamsCount(exams)}`)
+          .fontSize(12)
+          .fontColor(textTertiary(this.dark()))
+      }
+      .layoutWeight(1)
+
+      if (this.nextUpcomingExam(exams) !== null) {
+        Text(`下场 ${this.examCountdownText(this.nextUpcomingExam(exams)!.startAt, this.nextUpcomingExam(exams)!.endAt)}`)
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+          .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
+          .borderRadius(999)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+      } else {
+        Text('已全部考完')
+          .fontSize(11)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(successPrimary(this.dark()))
+          .backgroundColor(this.successSoft())
+          .borderRadius(999)
+          .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .backgroundColor(cardBg(this.dark(), this.immersive()))
+    .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.lg)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
+    .systemMaterial(cardMaterial(this.dark(), this.immersive()))
+  }
+
+  @Builder
   examCard(item: ExamInfo) {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
+        Column()
+          .width(3.5)
+          .height(36)
+          .borderRadius(2)
+          .backgroundColor(this.isExamFinished(item.endAt, item.startAt)
+            ? borderHairline(this.dark())
+            : accentPrimary(this.dark()))
+
         Column({ space: 4 }) {
           Row({ space: 6 }) {
             Text(item.courseName)
@@ -347,34 +563,52 @@ export struct AcademicView {
           }
           .width('100%')
 
-          Text(item.examName.length > 0 ? item.examName : '期末考试')
-            .fontSize(12)
-            .fontColor(textSecondary(this.dark()))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          if (this.examSubtitle(item).length > 0) {
+            Text(this.examSubtitle(item))
+              .fontSize(12)
+              .fontColor(textSecondary(this.dark()))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
 
-        // 右侧柔蓝高亮时间块
+        // 右侧时间块
         Column({ space: 3 }) {
-          Text(this.examCountdownText(item.startAt, item.endAt))
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.isExamFinished(item.endAt) ? textTertiary(this.dark()) : accentPrimary(this.dark()))
+          if (!this.isExamFinished(item.endAt, item.startAt) && this.isExamUrgent(item)) {
+            Text(this.examCountdownText(item.startAt, item.endAt))
+              .fontSize(10.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(Color.White)
+              .backgroundColor(accentFill(this.dark()))
+              .borderRadius(8)
+              .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+          } else {
+            Text(this.examCountdownText(item.startAt, item.endAt))
+              .fontSize(11)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.isExamFinished(item.endAt, item.startAt)
+                ? textTertiary(this.dark())
+                : accentPrimary(this.dark()))
+          }
           Text(this.shortDateText(item.startAt))
             .fontSize(10.5)
             .fontWeight(FontWeight.Medium)
-            .fontColor(this.isExamFinished(item.endAt) ? textSecondary(this.dark()) : textPrimary(this.dark()))
+            .fontColor(this.isExamFinished(item.endAt, item.startAt) ? textSecondary(this.dark()) : textPrimary(this.dark()))
           if (item.startAt > 0 && item.endAt > 0) {
             Text(`${this.timeText(item.startAt)}–${this.timeText(item.endAt)}`)
               .fontSize(10.5)
-              .fontColor(this.isExamFinished(item.endAt) ? textTertiary(this.dark()) : accentPrimary(this.dark()))
+              .fontColor(this.isExamFinished(item.endAt, item.startAt)
+                ? textTertiary(this.dark())
+                : accentPrimary(this.dark()))
           }
         }
         .padding({ left: 10, right: 10, top: 8, bottom: 8 })
         .borderRadius(12)
-        .backgroundColor(this.isExamFinished(item.endAt) ? this.surfaceSub() : softAccentGlassBg(this.dark(), this.immersive()))
+        .backgroundColor(this.isExamFinished(item.endAt, item.startAt)
+          ? this.surfaceSub()
+          : softAccentGlassBg(this.dark(), this.immersive()))
         .alignItems(HorizontalAlign.End)
       }
       .width('100%')
@@ -440,9 +674,11 @@ export struct AcademicView {
     .padding(16)
     .backgroundColor(cardBg(this.dark(), this.immersive()))
     .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-    .borderRadius(20)
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.xl)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
+    .opacity(this.isExamFinished(item.endAt, item.startAt) ? 0.78 : 1)
     .systemMaterial(cardMaterial(this.dark(), this.immersive()))
   }
 
@@ -521,9 +757,10 @@ export struct AcademicView {
     .padding(18)
     .backgroundColor(cardBg(this.dark(), this.immersive()))
     .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-    .borderRadius(20)
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.xl)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
     .systemMaterial(cardMaterial(this.dark(), this.immersive()))
     .alignItems(VerticalAlign.Center)
   }
@@ -584,9 +821,10 @@ export struct AcademicView {
     .padding(16)
     .backgroundColor(cardBg(this.dark(), this.immersive()))
     .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-    .borderRadius(20)
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.xl)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
     .systemMaterial(cardMaterial(this.dark(), this.immersive()))
   }
 
@@ -636,23 +874,24 @@ export struct AcademicView {
     .padding(15)
     .backgroundColor(cardBg(this.dark(), this.immersive()))
     .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-    .borderRadius(20)
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.xl)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
     .systemMaterial(cardMaterial(this.dark(), this.immersive()))
   }
 
   @Builder
-  emptyStateCard(title: string) {
-    Column({ space: 14 }) {
+  emptyStateCard(title: string, forGrade: boolean) {
+    Column({ space: 12 }) {
       Column() {
         SymbolGlyph($r('sys.symbol.calendar_badge_clock'))
-          .fontSize(32)
+          .fontSize(30)
           .fontColor([accentPrimary(this.dark())])
       }
-      .width(64)
-      .height(64)
-      .borderRadius(32)
+      .width(60)
+      .height(60)
+      .borderRadius(30)
       .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
@@ -661,14 +900,68 @@ export struct AcademicView {
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor(textPrimary(this.dark()))
+
+      Text('可切换有记录的学期或从教务系统同步')
+        .fontSize(12)
+        .fontColor(textSecondary(this.dark()))
+        .textAlign(TextAlign.Center)
+        .lineHeight(18)
+
+      Flex({
+        wrap: FlexWrap.Wrap,
+        justifyContent: FlexAlign.Center,
+        space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) }
+      }) {
+        if (this.latestTermWithData(forGrade) !== null) {
+          Button(`查看 ${this.latestTermWithData(forGrade)![0]}–${this.latestTermWithData(forGrade)![0] + 1} 第${this.latestTermWithData(forGrade)![1]}学期`,
+            { type: ButtonType.Capsule })
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(Color.White)
+            .backgroundColor(accentFill(this.dark()))
+            .onClick(() => {
+              const target = this.latestTermWithData(forGrade);
+              if (target !== null) {
+                this.store.setAcademicSelection(target[0], target[1]);
+              }
+            })
+        }
+
+        Button('从教务获取', { type: ButtonType.Capsule })
+          .height(34)
+          .padding({ left: 14, right: 14 })
+          .fontSize(12)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.latestTermWithData(forGrade) !== null ? accentPrimary(this.dark()) : Color.White)
+          .backgroundColor(this.latestTermWithData(forGrade) !== null
+            ? accentSoftBg(this.dark())
+            : accentFill(this.dark()))
+          .onClick(() => this.openAcademicWeb())
+
+        if (!forGrade) {
+          Button('手动添加', { type: ButtonType.Capsule })
+            .height(34)
+            .padding({ left: 14, right: 14 })
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(textPrimary(this.dark()))
+            .backgroundColor(this.surfaceSub())
+            .onClick(() => this.openManualExamModal())
+        }
+      }
+      .width('100%')
+      .padding({ top: 4 })
     }
     .width('100%')
-    .padding({ left: 20, right: 20, top: 36, bottom: 36 })
+    .padding({ left: 20, right: 20, top: 32, bottom: 28 })
     .backgroundColor(cardBg(this.dark(), this.immersive()))
     .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-    .borderWidth(this.immersive() ? 0.75 : 0)
-    .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-    .borderRadius(20)
+    .borderWidth(this.cardBorderWidth())
+    .borderColor(this.cardBorderColor())
+    .borderRadius(TodoRadius.xl)
+    .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
     .systemMaterial(cardMaterial(this.dark(), this.immersive()))
     .alignItems(HorizontalAlign.Center)
   }
@@ -688,14 +981,17 @@ export struct AcademicView {
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .borderWidth(this.immersive() ? 0.75 : 0)
           .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .shadow({ radius: 6, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
           .accessibilityText('返回')
           .accessibilityDescription('返回')
           .onClick(() => this.onBack())
 
           Text('考试与成绩')
-            .fontSize(22)
+            .fontSize(20)
             .fontWeight(FontWeight.Bold)
             .fontColor(textPrimary(this.dark()))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
 
           Button({ type: ButtonType.Circle }) {
@@ -709,6 +1005,7 @@ export struct AcademicView {
           .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
           .borderWidth(this.immersive() ? 0.75 : 0)
           .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+          .shadow({ radius: 6, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
           .accessibilityText('全站搜索')
           .accessibilityDescription('全站搜索')
           .onClick(() => this.store.beginGlobalSearch(''))
@@ -725,21 +1022,20 @@ export struct AcademicView {
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .borderWidth(this.immersive() ? 0.75 : 0)
             .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .shadow({ radius: 6, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
             .accessibilityText('添加考试')
             .accessibilityDescription('手动添加考试')
             .onClick(() => this.openManualExamModal())
           }
 
-          Button('从教务获取', { type: ButtonType.Capsule })
+          Button('教务获取', { type: ButtonType.Capsule })
             .height(36)
-            .fontSize(12.5)
+            .fontSize(12)
             .fontWeight(FontWeight.Medium)
-            .fontColor(accentPrimary(this.dark()))
-            .backgroundColor(softAccentGlassBg(this.dark(), this.immersive()))
-            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-            .borderWidth(this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-            .padding({ left: 16, right: 16 })
+            .fontColor(Color.White)
+            .backgroundColor(accentFill(this.dark()))
+            .backgroundBlurStyle(BlurStyle.NONE)
+            .padding({ left: 12, right: 12 })
             .onClick(() => this.openAcademicWeb())
         }
         .width('100%')
@@ -750,104 +1046,108 @@ export struct AcademicView {
             .layoutWeight(1)
             .height(34)
             .fontSize(13)
-            .fontWeight(this.tab === 0 ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.tab === 0 ? accentPrimary(this.dark()) : textSecondary(this.dark()))
-            .backgroundColor(this.tab === 0 ? (this.dark() ? '#343B49' : '#FFFFFF') : Color.Transparent)
-            .borderWidth(this.tab === 0 && this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .fontWeight(this.tab === 0 ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(this.tab === 0 ? Color.White : textSecondary(this.dark()))
+            .backgroundColor(this.tab === 0 ? accentFill(this.dark()) : Color.Transparent)
             .onClick(() => this.tab = 0)
           Button('学分与成绩', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(34)
             .fontSize(13)
-            .fontWeight(this.tab === 1 ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.tab === 1 ? accentPrimary(this.dark()) : textSecondary(this.dark()))
-            .backgroundColor(this.tab === 1 ? (this.dark() ? '#343B49' : '#FFFFFF') : Color.Transparent)
-            .borderWidth(this.tab === 1 && this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .fontWeight(this.tab === 1 ? FontWeight.Bold : FontWeight.Normal)
+            .fontColor(this.tab === 1 ? Color.White : textSecondary(this.dark()))
+            .backgroundColor(this.tab === 1 ? accentFill(this.dark()) : Color.Transparent)
             .onClick(() => this.tab = 1)
         }
         .alignSelf(ItemAlign.Stretch)
+        .height(42)
         .padding(4)
         .margin({ left: 16, right: 16, bottom: 10 })
-        .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+        .backgroundColor(cardBg(this.dark(), this.immersive()))
         .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-        .borderWidth(this.immersive() ? 0.75 : 0)
-        .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-        .borderRadius(20)
+        .borderWidth(this.cardBorderWidth())
+        .borderColor(this.cardBorderColor())
+        .borderRadius(21)
+        .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
 
-        // 学年下拉选择器 + 左右步进 + 学期选择
+        // 紧凑磨砂学年与学期控制卡
         Column({ space: 8 }) {
           Row({ space: 8 }) {
-            Button('−', { type: ButtonType.Circle })
-              .width(36)
-              .height(36)
-              .fontSize(16)
-              .fontColor(accentPrimary(this.dark()))
-              .backgroundColor(controlBg(this.dark(), this.immersive()))
-              .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-              .borderWidth(this.immersive() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-              .accessibilityText('上一学年')
-              .onClick(() => this.stepAcademicYear(-1))
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.chevron_left'))
+                .fontSize(14)
+                .fontColor([accentPrimary(this.dark())])
+            }
+            .width(32)
+            .height(32)
+            .backgroundColor(this.surfaceSub())
+            .accessibilityText('上一学年')
+            .onClick(() => this.stepAcademicYear(-1))
 
             Select(academicYearOptions())
               .value(`${this.store.academicYear}–${this.store.academicYear + 1} 学年`)
               .selected(Math.max(0, Math.min(100, 2100 - this.store.academicYear)))
+              .font({ size: 14, weight: FontWeight.Medium })
               .fontColor(textPrimary(this.dark()))
               .selectedOptionFontColor(accentPrimary(this.dark()))
               .optionFontColor(textPrimary(this.dark()))
-              .backgroundColor(controlBg(this.dark(), this.immersive()))
-              .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-              .borderWidth(this.immersive() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-              .borderRadius(18)
+              .backgroundColor(Color.Transparent)
               .menuBackgroundColor(navBg(this.dark(), this.immersive()))
               .menuBackgroundBlurStyle(cardBlur(this.immersive()))
               .layoutWeight(1)
-              .height(36)
+              .height(32)
               .onSelect((index: number) => {
                 this.store.setAcademicSelection(2100 - index, this.store.academicSemester);
               })
 
-            Button('+', { type: ButtonType.Circle })
-              .width(36)
-              .height(36)
-              .fontSize(16)
-              .fontColor(accentPrimary(this.dark()))
-              .backgroundColor(controlBg(this.dark(), this.immersive()))
-              .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-              .borderWidth(this.immersive() ? 0.75 : 0)
-              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-              .accessibilityText('下一学年')
-              .onClick(() => this.stepAcademicYear(1))
+            Button({ type: ButtonType.Circle }) {
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(14)
+                .fontColor([accentPrimary(this.dark())])
+            }
+            .width(32)
+            .height(32)
+            .backgroundColor(this.surfaceSub())
+            .accessibilityText('下一学年')
+            .onClick(() => this.stepAcademicYear(1))
           }
           .width('100%')
 
-          Row({ space: 6 }) {
+          Row({ space: 4 }) {
             ForEach([1, 2, 3], (semester: number) => {
               Button(`第${semester}学期`, { type: ButtonType.Capsule })
                 .layoutWeight(1)
-                .height(34)
+                .height(28)
                 .fontSize(12)
-                .fontWeight(this.store.academicSemester === semester ? FontWeight.Medium : FontWeight.Normal)
+                .fontWeight(this.store.academicSemester === semester ? FontWeight.Bold : FontWeight.Normal)
                 .fontColor(this.store.academicSemester === semester
                   ? accentPrimary(this.dark())
                   : textSecondary(this.dark()))
                 .backgroundColor(this.store.academicSemester === semester
-                  ? softAccentGlassBg(this.dark(), this.immersive())
-                  : controlBg(this.dark(), this.immersive()))
-                .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-                .borderWidth(this.immersive() ? 0.75 : 0)
-                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                  ? (this.dark() ? '#2C3548' : '#FFFFFF')
+                  : Color.Transparent)
+                .shadow(this.store.academicSemester === semester
+                  ? { radius: 4, color: this.dark() ? '#20000000' : '#0D000000', offsetY: 1 }
+                  : { radius: 0, color: Color.Transparent })
                 .onClick(() => this.store.setAcademicSelection(this.store.academicYear, semester))
             }, (semester: number) =>
               `${semester}-${this.store.academicSemester}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
           }
           .width('100%')
+          .height(34)
+          .padding(3)
+          .borderRadius(15)
+          .backgroundColor(this.surfaceSub())
         }
-        .width('100%')
-        .padding({ left: 16, right: 16, bottom: 8 })
+        .alignSelf(ItemAlign.Stretch)
+        .padding(10)
+        .margin({ left: 16, right: 16, bottom: 10 })
+        .backgroundColor(cardBg(this.dark(), this.immersive()))
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+        .borderWidth(this.cardBorderWidth())
+        .borderColor(this.cardBorderColor())
+        .borderRadius(TodoRadius.xl)
+        .shadow({ radius: 8, color: this.dark() ? '#1A000000' : '#0B000000', offsetY: 2 })
 
         if (this.message.length > 0) {
           Text(this.message)
@@ -861,19 +1161,21 @@ export struct AcademicView {
           Column({ space: 12 }) {
             if (this.tab === 0) {
               if (this.store.visibleExams().length === 0) {
-                this.emptyStateCard('当前学期暂无考试')
+                this.emptyStateCard('当前学期暂无考试', false)
               } else {
-                ForEach(this.store.visibleExams(), (item: ExamInfo, index: number) => {
+                this.examSummaryBar(this.sortedVisibleExams())
+
+                ForEach(this.sortedVisibleExams(), (item: ExamInfo, index: number) => {
                   this.examCard(item)
                 }, (item: ExamInfo, index: number) =>
                   `${index}-${item.id}-${item.isManual ? 1 : 0}-${item.academicYear}-${item.semester}-${item.courseCode}-${item.courseName}-` +
-                  `${item.examName}-${item.startAt}-${item.location}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
+                  `${item.examName}-${item.startAt}-${item.endAt}-${item.location}-${this.dark() ? 1 : 0}-${this.immersive() ? 1 : 0}`)
               }
             } else {
               this.gradeOverviewHeroCard()
 
               if (this.store.visibleGrades().length === 0) {
-                this.emptyStateCard('当前学期暂无成绩')
+                this.emptyStateCard('当前学期暂无成绩', true)
               } else {
                 this.gradeDistributionCard(this.store.visibleGrades())
 
@@ -922,32 +1224,75 @@ export struct AcademicView {
             TextInput({ placeholder: '课程名称（必填）', text: this.manualCourseName })
               .height(40)
               .fontSize(13.5)
+              .fontColor(textPrimary(this.dark()))
+              .placeholderColor(textTertiary(this.dark()))
               .backgroundColor(this.surfaceSub())
               .borderRadius(12)
               .onChange((val: string) => this.manualCourseName = val)
 
-            TextInput({ placeholder: '考试日期（如 2026-06-20）', text: this.manualExamDate })
-              .height(40)
-              .fontSize(13.5)
-              .backgroundColor(this.surfaceSub())
-              .borderRadius(12)
-              .onChange((val: string) => this.manualExamDate = val)
+            Row({ space: 8 }) {
+              SymbolGlyph($r('sys.symbol.calendar'))
+                .fontSize(15)
+                .fontColor([accentPrimary(this.dark())])
+              Text('考试日期')
+                .fontSize(13)
+                .fontColor(textSecondary(this.dark()))
+                .layoutWeight(1)
+              Text(this.manualExamDate.length > 0 ? this.manualExamDate : '选择日期')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(accentPrimary(this.dark()))
+              SymbolGlyph($r('sys.symbol.chevron_right'))
+                .fontSize(13)
+                .fontColor([textTertiary(this.dark())])
+            }
+            .width('100%')
+            .height(42)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(12)
+            .backgroundColor(this.surfaceSub())
+            .onClick(() => this.openManualDatePicker())
 
             Row({ space: 8 }) {
-              TextInput({ placeholder: '开始 09:00', text: this.manualStartTime })
-                .layoutWeight(1)
-                .height(40)
-                .fontSize(13.5)
-                .backgroundColor(this.surfaceSub())
-                .borderRadius(12)
-                .onChange((val: string) => this.manualStartTime = val)
-              TextInput({ placeholder: '结束 11:00', text: this.manualEndTime })
-                .layoutWeight(1)
-                .height(40)
-                .fontSize(13.5)
-                .backgroundColor(this.surfaceSub())
-                .borderRadius(12)
-                .onChange((val: string) => this.manualEndTime = val)
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.clock'))
+                  .fontSize(14)
+                  .fontColor([accentPrimary(this.dark())])
+                Text('开始')
+                  .fontSize(12.5)
+                  .fontColor(textSecondary(this.dark()))
+                Blank()
+                Text(this.manualStartTime)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.dark()))
+              }
+              .layoutWeight(1)
+              .height(42)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(12)
+              .backgroundColor(this.surfaceSub())
+              .onClick(() => this.openManualTimePicker(true))
+
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.clock'))
+                  .fontSize(14)
+                  .fontColor([accentPrimary(this.dark())])
+                Text('结束')
+                  .fontSize(12.5)
+                  .fontColor(textSecondary(this.dark()))
+                Blank()
+                Text(this.manualEndTime)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.dark()))
+              }
+              .layoutWeight(1)
+              .height(42)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(12)
+              .backgroundColor(this.surfaceSub())
+              .onClick(() => this.openManualTimePicker(false))
             }
             .width('100%')
 

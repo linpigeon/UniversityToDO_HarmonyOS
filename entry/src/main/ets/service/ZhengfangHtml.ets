@@ -48,6 +48,7 @@ export function stripTags(html: string): string {
   let text = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ');
   text = text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ');
   text = text.replace(/<br\s*\/?>/gi, '\n');
+  text = text.replace(/<(?:p|div|li|tr)\b[^>]*>/gi, '\n');
   text = text.replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n');
   text = text.replace(/<[^>]*>/g, ' ');
   text = decodeEntities(text);
@@ -85,7 +86,7 @@ export function extractListViewBlocks(html: string): ListViewBlock[] {
     while (row !== null) {
       const rowHtml = row[1];
       let periodText = '';
-      const byId = /id\s*=\s*["']jc_\d+-(\d+-\d+)["']/.exec(rowHtml);
+      const byId = /id\s*=\s*["']jc_\d+-(\d+(?:-\d+)?)["']/.exec(rowHtml);
       if (byId !== null) {
         periodText = byId[1].trim();
       } else {

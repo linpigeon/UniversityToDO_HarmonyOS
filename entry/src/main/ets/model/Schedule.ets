@@ -119,6 +119,137 @@ export class PeriodSlot {
   }
 }
 
+export class PeriodScheduleProfile {
+  id: string = 'default';
+  name: string = '默认作息';
+  activeWeeks: string = '';
+  activeWeekdays: string = '';
+  locationKeywords: string = '';
+  periods: PeriodSlot[] = [];
+
+  static from(value: PeriodScheduleProfile): PeriodScheduleProfile {
+    const profile = new PeriodScheduleProfile();
+    profile.id = typeof value.id === 'string' && value.id.trim().length > 0 ? value.id.trim() : 'default';
+    profile.name = typeof value.name === 'string' && value.name.trim().length > 0 ? value.name.trim() : '默认作息';
+    profile.activeWeeks = typeof value.activeWeeks === 'string' ? value.activeWeeks.trim() : '';
+    profile.activeWeekdays = typeof value.activeWeekdays === 'string' ? value.activeWeekdays.trim() : '';
+    profile.locationKeywords = typeof value.locationKeywords === 'string' ? value.locationKeywords.trim() : '';
+    profile.periods = Array.isArray(value.periods)
+      ? value.periods.map((slot: PeriodSlot) => PeriodSlot.from(slot)) : [];
+    return profile;
+  }
+}
+
+export const DEFAULT_SCHEDULE_WEEK_COUNT: number = 20;
+
+export function parseWeekSelection(expr: string): number[] {
+  const trimmed = (expr ?? '').trim();
+  const allWeeks: number[] = [];
+  for (let w = 1; w <= DEFAULT_SCHEDULE_WEEK_COUNT; w++) {
+    allWeeks.push(w);
+  }
+  if (trimmed.length === 0) {
+    return allWeeks;
+  }
+  const selected = new Set<number>();
+  const tokens = trimmed.split(/[,，、;；\s]+/);
+  for (const rawToken of tokens) {
+    const token = rawToken.trim();
+    if (token.length === 0) {
+      continue;
+    }
+    const isOdd = token.indexOf('单') >= 0;
+    const isEven = token.indexOf('双') >= 0;
+    const cleaned = token.replace(/[第周单双()（）\[\]【】]/g, '').trim();
+    const rangeMatch = /^(\d{1,2})\s*[-–—~～至到]\s*(\d{1,2})$/.exec(cleaned);
+    if (rangeMatch !== null) {
+      const start = Math.max(1, Number(rangeMatch[1]));
+      const end = Math.min(30, Number(rangeMatch[2]));
+      if (start <= end) {
+        for (let w = start; w <= end; w++) {
+          if (isOdd && w % 2 !== 1) continue;
+          if (isEven && w % 2 !== 0) continue;
+          selected.add(w);
+        }
+      }
+      continue;
+    }
+    const num = Number(cleaned);
+    if (Number.isInteger(num) && num >= 1 && num <= 30) {
+      selected.add(num);
+    }
+  }
+  if (selected.size === 0) {
+    return allWeeks;
+  }
+  return Array.from(selected).sort((a: number, b: number) => a - b);
+}
+
+export function formatWeekSelection(weeks: number[]): string {
+  const unique = new Set<number>();
+  for (const w of weeks) {
+    if (Number.isInteger(w) && w >= 1 && w <= 30) {
+      unique.add(w);
+    }
+  }
+  const sorted = Array.from(unique).sort((a: number, b: number) => a - b);
+  if (sorted.length === 0) {
+    return '';
+  }
+  if (sorted.length === DEFAULT_SCHEDULE_WEEK_COUNT && sorted[0] === 1 &&
+    sorted[sorted.length - 1] === DEFAULT_SCHEDULE_WEEK_COUNT) {
+    return '';
+  }
+  const parts: string[] = [];
+  let start = sorted[0];
+  let end = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === end + 1) {
+      end = sorted[i];
+    } else {
+      parts.push(start === end ? `${start}` : `${start}-${end}`);
+      start = sorted[i];
+      end = sorted[i];
+    }
+  }
+  parts.push(start === end ? `${start}` : `${start}-${end}`);
+  return parts.join(',');
+}
+
+export function parseWeekdaySelection(expr: string): number[] {
+  const trimmed = (expr ?? '').trim();
+  const allDays: number[] = [1, 2, 3, 4, 5, 6, 7];
+  if (trimmed.length === 0) {
+    return allDays;
+  }
+  const selected = new Set<number>();
+  const tokens = trimmed.split(/[,，、;；\s]+/);
+  for (const rawToken of tokens) {
+    const num = Number(rawToken.trim());
+    if (Number.isInteger(num) && num >= 1 && num <= 7) {
+      selected.add(num);
+    }
+  }
+  if (selected.size === 0) {
+    return allDays;
+  }
+  return Array.from(selected).sort((a: number, b: number) => a - b);
+}
+
+export function formatWeekdaySelection(days: number[]): string {
+  const unique = new Set<number>();
+  for (const d of days) {
+    if (Number.isInteger(d) && d >= 1 && d <= 7) {
+      unique.add(d);
+    }
+  }
+  const sorted = Array.from(unique).sort((a: number, b: number) => a - b);
+  if (sorted.length === 0 || sorted.length === 7) {
+    return '';
+  }
+  return sorted.join(',');
+}
+
 export class ClassSession {
   id: string = '';
   scheduleItemId: string = '';
@@ -137,6 +268,7 @@ export class ScheduleFile {
   overrides: ScheduleOverride[] = [];
   timetables: NamedTimetable[] = [];
   activeTimetableId: string = '';
+  periodSchedules: PeriodScheduleProfile[] = [];
 }
 
 export function defaultPeriods(): PeriodSlot[] {

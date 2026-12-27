@@ -8,10 +8,19 @@ import {
   isValidJwUrl,
   isValidYktBaseUrl,
   LocalState,
+  normalizeCloudPushExternalChannelType,
+  normalizeUpdateSource,
   normalizeYktBaseUrl,
   setMarker
 } from '../model/AppSettings';
-import { ClassSession, defaultPeriods, PeriodSlot, ScheduleFile, ScheduleItem } from '../model/Schedule';
+import {
+  ClassSession,
+  defaultPeriods,
+  PeriodScheduleProfile,
+  PeriodSlot,
+  ScheduleFile,
+  ScheduleItem
+} from '../model/Schedule';
 import { CourseSummary } from '../model/Course';
 import { AcademicStats, ExamCacheFile, ExamInfo, GradeCacheFile, GradeInfo } from '../model/Academic';
 import {
@@ -51,6 +60,7 @@ import { pushTokenHub } from '../service/PushTokenHub';
 import { maskPushToken, PushTokenState, PushTokenStatus } from '../service/PushTokenState';
 import {
   CloudPushDevicePatch,
+  CloudPushExternalChannel,
   CloudPushRegistration,
   CloudPushService,
   hasCloudPushSource,
@@ -71,9 +81,11 @@ import {
   DEFAULT_CLOUD_SERVER_URL,
   detectAvatarMimeType,
   detectCloudDeviceIdentity,
-  isCloudAvatarPath
+  isCloudAvatarPath,
+  shouldAcceptCloudNotification
 } from '../service/CloudAccountService';
 import {
+  applyAppConfigSnapshot,
   applySyncResponse,
   buildCloudSyncPairingUri,
   buildSyncRequest,
@@ -85,6 +97,7 @@ import {
   DEFAULT_CLOUD_SYNC_URL,
   normalizeCloudSyncUrl,
   parseCloudSyncPairingUri,
+  recordAppConfigUpsert,
   recordLocalFlag,
   recordManualDelete,
   recordManualUpsert,
@@ -99,10 +112,11 @@ import { PlatformCredential } from '../service/CredentialStore';
 import { selectIdentityName } from '../service/IdentitySelection';
 import { finishRestore } from '../service/RestoreCompletion';
 import { checkAppUpdate, downloadGitCodeUpdate, openDownloadedUpdate, showMarketUpdate, UpdateChoice } from '../service/UpdateService';
-import { GITCODE_RELEASE_PAGE } from '../service/UpdateMetadata';
+import { GITEA_RELEASE_PAGE, GITCODE_RELEASE_PAGE, GITHUB_RELEASE_PAGE } from '../service/UpdateMetadata';
 import { applyAppColorMode, applySystemBars } from '../service/SystemBars';
 import { CourseLiveViewService } from '../service/CourseLiveViewService';
 import { buildCourseTimeline, nextLiveViewTransitionDelayMs } from '../service/CourseTimeline';
+import { openSourceAppOrFallback } from '../service/ExternalAppLauncher';
 import {
   WatchBridge,
   WatchClassPayload,
@@ -167,6 +181,9 @@ export class AppStore {
     new NavigationItem('myday', '我的一天', '今天到期、已逾期和手动加入的事项'),
     new NavigationItem('planned', '计划内', '所有带截止时间的事项'),
     new NavigationItem('homework', '作业', '三个平台与自建的作业'),
+    new NavigationItem('platform_ykt', '雨课堂', '作业、公告与课堂课件'),
+    new NavigationItem('platform_chaoxing', '学习通', '作业、考试、网课与公告'),
+    new NavigationItem('platform_pigai', '批改网', '待完成与已完成作文'),
     new NavigationItem('course', '学习通网课', '按课程查看未完成任务点'),
     new NavigationItem('timetable', '课表', '本周课程与今日安排'),
     new NavigationItem('ppt', '课堂课件', '雨课堂历史课堂 PPT 预览与导出'),
@@ -176,6 +193,10 @@ export class AppStore {
     new NavigationItem('completed', '已完成', '服务端完成与本地勾选项'),
     new NavigationItem('all', '全部', '全部待办与公告')
   ];
+
+  platformYktTab: string = 'homework';
+  platformChaoxingTab: string = 'homework';
+  platformPigaiTab: string = 'pending';
 
   private database: AppDatabase = new AppDatabase();
   private syncService: SyncService = new SyncService();
@@ -486,10 +507,59 @@ export class AppStore {
     }
   }
 
+  private async syncLocalStateFromDatabase(): Promise<void> {
+    const diskLocal = this.database.loadLocalState();
+    const addedDone: string[] = [];
+    const removedDone: string[] = [];
+    for (const id of diskLocal.done) {
+      if (!contains(this.localState.done, id)) {
+        addedDone.push(id);
+      }
+    }
+    for (const id of this.localState.done) {
+      if (!contains(diskLocal.done, id)) {
+        removedDone.push(id);
+      }
+    }
+    const addedRead: string[] = [];
+    const removedRead: string[] = [];
+    for (const id of diskLocal.readAnnouncements) {
+      if (!contains(this.localState.readAnnouncements, id)) {
+        addedRead.push(id);
+      }
+    }
+    for (const id of this.localState.readAnnouncements) {
+      if (!contains(diskLocal.readAnnouncements, id)) {
+        removedRead.push(id);
+      }
+    }
+    if (addedDone.length === 0 && removedDone.length === 0 &&
+      addedRead.length === 0 && removedRead.length === 0) {
+      return;
+    }
+    this.localState = diskLocal;
+    this.rebuildTodos();
+    this.notify();
+    for (const id of addedDone) {
+      this.enqueueCloudSyncFlag('done', id, true);
+    }
+    for (const id of removedDone) {
+      this.enqueueCloudSyncFlag('done', id, false);
+    }
+    for (const id of addedRead) {
+      this.enqueueCloudSyncFlag('read', id, true);
+    }
+    for (const id of removedRead) {
+      this.enqueueCloudSyncFlag('read', id, false);
+    }
+    this.refreshReminders().catch(() => {});
+  }
+
   async onAppForeground(): Promise<void> {
     if (!this.initialized) {
       return;
     }
+    await this.syncLocalStateFromDatabase();
     await this.refreshCourseLiveView();
     if (this.isCloudAccountSignedIn()) {
       this.pullCloudNotifications().catch(() => {});
@@ -618,9 +688,13 @@ export class AppStore {
     this.updateMessage = '正在检查更新…';
     this.notify();
     try {
-      this.updateChoice = await checkAppUpdate(this.context);
+      this.updateChoice = await checkAppUpdate(this.context, this.settings.updateSource);
       if (this.updateChoice.source === 'market') {
         this.updateMessage = this.updateChoice.version ? `应用市场有新版本 ${this.updateChoice.version}` : '应用市场有新版本';
+      } else if (this.updateChoice.source === 'gitea') {
+        this.updateMessage = `Gitea 镜像有新版本 ${this.updateChoice.version}`;
+      } else if (this.updateChoice.source === 'github') {
+        this.updateMessage = `GitHub 有新版本 ${this.updateChoice.version}`;
       } else if (this.updateChoice.source === 'gitcode') {
         this.updateMessage = `GitCode 有新版本 ${this.updateChoice.version}`;
       } else {
@@ -644,7 +718,9 @@ export class AppStore {
       if (this.updateChoice.source === 'market') {
         await showMarketUpdate(this.context);
         this.updateMessage = '请按应用市场提示完成更新';
-      } else if (this.updateChoice.source === 'gitcode') {
+      } else if (this.updateChoice.source === 'gitea' ||
+        this.updateChoice.source === 'github' ||
+        this.updateChoice.source === 'gitcode') {
         this.updateMessage = '正在后台下载更新，您可以继续使用应用';
         this.notify();
         const path = await downloadGitCodeUpdate(this.context, this.updateChoice.url);
@@ -654,7 +730,7 @@ export class AppStore {
           await openDownloadedUpdate(this.context, path);
           this.updateMessage = '请在系统安装界面确认覆盖更新';
         } catch (_) {
-          this.updateMessage = '更新已下载，但无法打开安装界面；可前往 GitCode 下载页面安装';
+          this.updateMessage = '更新已下载，但无法打开安装界面；可前往发布页下载安装';
         }
       }
     } catch (error) {
@@ -667,6 +743,14 @@ export class AppStore {
 
   async openUpdateReleasePage(): Promise<void> {
     await this.openLink(GITCODE_RELEASE_PAGE);
+  }
+
+  async openGiteaReleasePage(): Promise<void> {
+    await this.openLink(GITEA_RELEASE_PAGE);
+  }
+
+  async openGitHubReleasePage(): Promise<void> {
+    await this.openLink(GITHUB_RELEASE_PAGE);
   }
 
   async openGitHubRepoPage(): Promise<void> {
@@ -689,7 +773,7 @@ export class AppStore {
       await this.database.saveSettings(next);
       this.settings = next;
       if (this.settings.cloudSyncPeriodSchedules && next.termStartDate !== prevTermStartDate) {
-        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods);
+        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
         this.persistAndScheduleCloudSync();
       }
       this.notify();
@@ -833,6 +917,39 @@ export class AppStore {
     this.selectedCourse = null;
     this.settingsOpen = false;
     this.notify();
+  }
+
+  setPlatformTab(nav: string, tab: string): void {
+    if (nav === 'platform_ykt') {
+      if (tab === 'ppt') {
+        this.selectNavigation('ppt');
+        return;
+      }
+      if (tab === 'homework' || tab === 'announcement') {
+        this.platformYktTab = tab;
+        this.selectedItem = null;
+        this.selectedCourse = null;
+        this.notify();
+      }
+      return;
+    }
+    if (nav === 'platform_chaoxing') {
+      if (tab === 'homework' || tab === 'exam' || tab === 'course' || tab === 'announcement') {
+        this.platformChaoxingTab = tab;
+        this.selectedItem = null;
+        this.selectedCourse = null;
+        this.notify();
+      }
+      return;
+    }
+    if (nav === 'platform_pigai') {
+      if (tab === 'pending' || tab === 'completed') {
+        this.platformPigaiTab = tab;
+        this.selectedItem = null;
+        this.selectedCourse = null;
+        this.notify();
+      }
+    }
   }
 
   openUtility(tab: number): void {
@@ -1036,6 +1153,72 @@ export class AppStore {
           return status !== 0 ? status : this.compareByPreference(left, right);
         });
         break;
+      case 'platform_ykt':
+        items = items.filter((item: TodoItem) => item.source() === TodoSource.Ykt);
+        if (this.platformYktTab === 'announcement') {
+          items = items.filter((item: TodoItem) => item.kind === TodoKind.Announcement);
+          items.sort((left: TodoItem, right: TodoItem) => {
+            const read = Number(this.isDone(left)) - Number(this.isDone(right));
+            if (read !== 0) {
+              return read;
+            }
+            const star = this.compareStarFirst(left, right);
+            return star !== 0 ? star : (right.publishedAt ?? 0) - (left.publishedAt ?? 0);
+          });
+        } else {
+          items = items.filter((item: TodoItem) => item.kind === TodoKind.Homework);
+          if (this.settings.hideLocallyDone) {
+            items = items.filter((item: TodoItem) => !this.isEffectivelyCompleted(item));
+          }
+          items.sort((left: TodoItem, right: TodoItem) => {
+            const status = Number(this.isEffectivelyCompleted(left)) - Number(this.isEffectivelyCompleted(right));
+            return status !== 0 ? status : this.compareByPreference(left, right);
+          });
+        }
+        break;
+      case 'platform_chaoxing':
+        items = items.filter((item: TodoItem) => item.source() === TodoSource.Chaoxing);
+        if (this.platformChaoxingTab === 'announcement') {
+          items = items.filter((item: TodoItem) => item.kind === TodoKind.Announcement);
+          items.sort((left: TodoItem, right: TodoItem) => {
+            const read = Number(this.isDone(left)) - Number(this.isDone(right));
+            if (read !== 0) {
+              return read;
+            }
+            const star = this.compareStarFirst(left, right);
+            return star !== 0 ? star : (right.publishedAt ?? 0) - (left.publishedAt ?? 0);
+          });
+        } else if (this.platformChaoxingTab === 'course') {
+          return [];
+        } else {
+          if (this.platformChaoxingTab === 'exam') {
+            items = items.filter((item: TodoItem) =>
+              item.kind === TodoKind.Homework && item.id.startsWith('hw-cx-exam-'));
+          } else {
+            items = items.filter((item: TodoItem) =>
+              item.kind === TodoKind.Homework && !item.id.startsWith('hw-cx-exam-'));
+          }
+          if (this.settings.hideLocallyDone) {
+            items = items.filter((item: TodoItem) => !this.isEffectivelyCompleted(item));
+          }
+          items.sort((left: TodoItem, right: TodoItem) => {
+            const status = Number(this.isEffectivelyCompleted(left)) - Number(this.isEffectivelyCompleted(right));
+            return status !== 0 ? status : this.compareByPreference(left, right);
+          });
+        }
+        break;
+      case 'platform_pigai':
+        items = items.filter((item: TodoItem) =>
+          item.source() === TodoSource.Pigai && item.kind === TodoKind.Homework);
+        if (this.platformPigaiTab === 'completed') {
+          items = items.filter((item: TodoItem) => this.isEffectivelyCompleted(item));
+          items.sort((left: TodoItem, right: TodoItem) =>
+            (right.effectiveDueAt() ?? 0) - (left.effectiveDueAt() ?? 0));
+        } else {
+          items = items.filter((item: TodoItem) => !this.isEffectivelyCompleted(item));
+          items = this.orderItems(items);
+        }
+        break;
       case 'announcement':
         items = items.filter((item: TodoItem) => item.kind === TodoKind.Announcement);
         items.sort((left: TodoItem, right: TodoItem) => {
@@ -1142,6 +1325,18 @@ export class AppStore {
     if (key === 'course') {
       return this.courses.filter((course: CourseSummary) => course.pendingCount > 0).length;
     }
+    if (key === 'platform_ykt') {
+      return this.todos.filter((item: TodoItem) =>
+        item.source() === TodoSource.Ykt && item.kind === TodoKind.Homework && !this.isEffectivelyCompleted(item)).length;
+    }
+    if (key === 'platform_chaoxing') {
+      return this.todos.filter((item: TodoItem) =>
+        item.source() === TodoSource.Chaoxing && item.kind === TodoKind.Homework && !this.isEffectivelyCompleted(item)).length;
+    }
+    if (key === 'platform_pigai') {
+      return this.todos.filter((item: TodoItem) =>
+        item.source() === TodoSource.Pigai && item.kind === TodoKind.Homework && !this.isEffectivelyCompleted(item)).length;
+    }
     if (key === 'timetable' || key === 'ppt' || key === 'exams' || key === 'utility') {
       return 0;
     }
@@ -1163,7 +1358,8 @@ export class AppStore {
       const count = this.visibleTodos().length;
       return count > 0 ? `共 ${count} 条全站结果` : '全站搜索 · 0 项';
     }
-    if (this.selectedNav === 'course') {
+    if (this.selectedNav === 'course' ||
+      (this.selectedNav === 'platform_chaoxing' && this.platformChaoxingTab === 'course')) {
       const pending = this.courses.filter((course: CourseSummary) => course.pendingCount > 0).length;
       return `${this.courses.length} 门课程 · ${pending} 门有待完成任务点`;
     }
@@ -1402,6 +1598,7 @@ export class AppStore {
     next.overrides = this.schedule.overrides;
     next.timetables = this.schedule.timetables;
     next.activeTimetableId = this.schedule.activeTimetableId;
+    next.periodSchedules = this.schedule.periodSchedules;
     next.items = this.schedule.items.map((value: ScheduleItem) => value.id === saved.id ? saved : value);
     if (!this.schedule.items.some((value: ScheduleItem) => value.id === saved.id)) {
       next.items.push(saved);
@@ -1409,6 +1606,10 @@ export class AppStore {
     try {
       await this.database.saveSchedule(next);
       this.schedule = next;
+      if (this.settings.cloudSyncPeriodSchedules) {
+        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
+        this.persistAndScheduleCloudSync();
+      }
       await this.refreshReminders();
       this.notify();
       return '';
@@ -1658,6 +1859,10 @@ export class AppStore {
     this.settings.notifyElectricityLowBalance = notifyLow;
     try {
       await this.database.saveSettings(this.settings);
+      if (this.settings.cloudSyncEnabled) {
+        recordAppConfigUpsert(this.cloudSyncState, this.settings);
+        this.persistAndScheduleCloudSync();
+      }
       await this.syncCloudPushRegistration();
       this.notify();
       return '';
@@ -1700,6 +1905,10 @@ export class AppStore {
     this.settings.notifyWaterBill = value;
     try {
       await this.database.saveSettings(this.settings);
+      if (this.settings.cloudSyncEnabled) {
+        recordAppConfigUpsert(this.cloudSyncState, this.settings);
+        this.persistAndScheduleCloudSync();
+      }
       await this.syncCloudPushRegistration();
       this.notify();
       return '';
@@ -1720,10 +1929,15 @@ export class AppStore {
     next.overrides = this.schedule.overrides;
     next.timetables = this.schedule.timetables;
     next.activeTimetableId = this.schedule.activeTimetableId;
+    next.periodSchedules = this.schedule.periodSchedules;
     next.items = this.schedule.items.filter((value: ScheduleItem) => value.id !== item.id);
     try {
       await this.database.saveSchedule(next);
       this.schedule = next;
+      if (this.settings.cloudSyncPeriodSchedules) {
+        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
+        this.persistAndScheduleCloudSync();
+      }
       await this.refreshReminders();
     } catch (error) {
       this.statusMessage = `删除失败：${this.errorMessage(error)}`;
@@ -1760,6 +1974,7 @@ export class AppStore {
     next.overrides = this.schedule.overrides;
     next.timetables = this.schedule.timetables;
     next.activeTimetableId = this.schedule.activeTimetableId;
+    next.periodSchedules = this.schedule.periodSchedules;
     next.items = upgradePeriods
       ? outcome.items.map((item: ScheduleItem) => {
           const updated = ScheduleItem.from(item);
@@ -1775,12 +1990,22 @@ export class AppStore {
       return `保存失败，未写入任何课程：${this.errorMessage(error)}`;
     }
     this.schedule = next;
+    let inferredStartUpdated = false;
     if (this.settings.termStartDate.trim().length === 0 && parsed.inferredTermStartDate.length > 0) {
       const updatedSettings = AppSettings.from(this.settings);
       updatedSettings.termStartDate = parsed.inferredTermStartDate;
       this.settings = updatedSettings;
       this.database.saveSettings(updatedSettings).catch(() => {});
       this.goCurrentWeek();
+      inferredStartUpdated = true;
+    }
+    if (this.settings.cloudSyncPeriodSchedules) {
+      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
+      this.persistAndScheduleCloudSync();
+    }
+    if (inferredStartUpdated && this.settings.cloudSyncEnabled) {
+      recordAppConfigUpsert(this.cloudSyncState, this.settings);
+      this.persistAndScheduleCloudSync();
     }
     await this.refreshReminders();
     this.notify();
@@ -1835,6 +2060,7 @@ export class AppStore {
     next.overrides = this.schedule.overrides;
     next.timetables = this.schedule.timetables;
     next.activeTimetableId = this.schedule.activeTimetableId;
+    next.periodSchedules = this.schedule.periodSchedules;
     next.items = outcome.items;
     try {
       await this.database.saveSchedule(next);
@@ -1842,12 +2068,22 @@ export class AppStore {
       return `保存失败，未写入任何课程：${this.errorMessage(error)}`;
     }
     this.schedule = next;
+    let inferredStartTextUpdated = false;
     if (this.settings.termStartDate.trim().length === 0 && inferredStartDate.length > 0) {
       const updatedSettings = AppSettings.from(this.settings);
       updatedSettings.termStartDate = inferredStartDate;
       this.settings = updatedSettings;
       this.database.saveSettings(updatedSettings).catch(() => {});
       this.goCurrentWeek();
+      inferredStartTextUpdated = true;
+    }
+    if (this.settings.cloudSyncPeriodSchedules) {
+      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
+      this.persistAndScheduleCloudSync();
+    }
+    if (inferredStartTextUpdated && this.settings.cloudSyncEnabled) {
+      recordAppConfigUpsert(this.cloudSyncState, this.settings);
+      this.persistAndScheduleCloudSync();
     }
     await this.refreshReminders();
     this.notify();
@@ -1873,7 +2109,13 @@ export class AppStore {
     return exportWakeUpSchedule(items, this.schedule.periods, this.settings.termStartDate);
   }
 
-  async savePeriods(list: PeriodSlot[]): Promise<string> {
+  exportScheduleCsv(): string {
+    const items = this.schedule.items.filter((i: ScheduleItem) =>
+      this.settings.term === 0 || i.term === 0 || i.term === this.settings.term);
+    return ScheduleTextParser.exportCsv(items);
+  }
+
+  async savePeriods(list: PeriodSlot[], activeWeeks?: string, activeWeekdays?: string): Promise<string> {
     const candidate = list.map((slot: PeriodSlot) => PeriodSlot.from(slot));
     const error = Timetable.validatePeriods(candidate);
     if (error.length > 0) {
@@ -1892,6 +2134,23 @@ export class AppStore {
     next.overrides = this.schedule.overrides;
     next.timetables = this.schedule.timetables;
     next.activeTimetableId = this.schedule.activeTimetableId;
+    const nextProfiles = this.schedule.periodSchedules.map((p: PeriodScheduleProfile) => PeriodScheduleProfile.from(p));
+    if (activeWeeks !== undefined || activeWeekdays !== undefined || nextProfiles.length > 0) {
+      const primary = nextProfiles.length > 0 ? nextProfiles[0] : new PeriodScheduleProfile();
+      primary.periods = candidate.map((slot: PeriodSlot) => PeriodSlot.from(slot));
+      if (activeWeeks !== undefined) {
+        primary.activeWeeks = activeWeeks.trim();
+      }
+      if (activeWeekdays !== undefined) {
+        primary.activeWeekdays = activeWeekdays.trim();
+      }
+      if (nextProfiles.length === 0) {
+        nextProfiles.push(primary);
+      } else {
+        nextProfiles[0] = primary;
+      }
+    }
+    next.periodSchedules = nextProfiles;
     next.items = items;
     try {
       await this.database.saveSchedule(next);
@@ -1900,7 +2159,7 @@ export class AppStore {
     }
     this.schedule = next;
     if (this.settings.cloudSyncPeriodSchedules) {
-      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods);
+      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
       this.persistAndScheduleCloudSync();
     }
     this.notify();
@@ -2012,6 +2271,10 @@ export class AppStore {
     if (!Timetable.isValidTime(next.overdueDigestTime)) {
       return '逾期摘要时间格式应为 HH:mm';
     }
+    next.cloudPushExternalChannelType = normalizeCloudPushExternalChannelType(next.cloudPushExternalChannelType);
+    next.cloudPushExternalChannelUrl = next.cloudPushExternalChannelUrl.trim();
+    next.cloudPushExternalChannelToken = next.cloudPushExternalChannelToken.trim();
+    next.updateSource = normalizeUpdateSource(next.updateSource);
     const prevTermStartDate = this.settings.termStartDate;
     try {
       await this.database.saveSettings(next);
@@ -2026,7 +2289,11 @@ export class AppStore {
         this.selectedNav = 'myday';
       }
       if (this.settings.cloudSyncPeriodSchedules && next.termStartDate !== prevTermStartDate) {
-        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods);
+        recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
+        this.persistAndScheduleCloudSync();
+      }
+      if (this.settings.cloudSyncEnabled) {
+        recordAppConfigUpsert(this.cloudSyncState, this.settings);
         this.persistAndScheduleCloudSync();
       }
       if (this.context) {
@@ -2059,6 +2326,10 @@ export class AppStore {
       this.settings = next;
       if (!isZcst && this.selectedNav === 'utility') {
         this.selectedNav = 'myday';
+      }
+      if (this.settings.cloudSyncEnabled) {
+        recordAppConfigUpsert(this.cloudSyncState, this.settings);
+        this.persistAndScheduleCloudSync();
       }
       this.notify();
       return '';
@@ -2109,6 +2380,10 @@ export class AppStore {
       this.settings = next;
       if (this.syncWarning.indexOf('雨课堂') >= 0) {
         this.syncWarning = '';
+      }
+      if (this.settings.cloudSyncEnabled) {
+        recordAppConfigUpsert(this.cloudSyncState, this.settings);
+        this.persistAndScheduleCloudSync();
       }
       await this.syncCloudPushRegistration();
       this.notify();
@@ -2203,6 +2478,17 @@ export class AppStore {
       if (outbound.length > 0) {
         registration.sessions[source] = outbound;
       }
+    }
+    const channelType = normalizeCloudPushExternalChannelType(this.settings.cloudPushExternalChannelType);
+    const channelUrl = this.settings.cloudPushExternalChannelUrl.trim();
+    if (channelType.length > 0 && channelUrl.length > 0) {
+      const channel = new CloudPushExternalChannel();
+      channel.type = channelType;
+      channel.url = channelUrl;
+      channel.token = this.settings.cloudPushExternalChannelToken.trim();
+      channel.name = `鸿蒙端 ${channelType}`;
+      channel.enabled = true;
+      registration.channels.push(channel);
     }
     return registration;
   }
@@ -2506,6 +2792,7 @@ export class AppStore {
                 item.title = entry.title;
                 item.body = entry.body;
                 item.createdAt = entry.createdAt;
+                item.sourceDeviceId = entry.sourceDeviceId;
                 return item;
               });
               this.handleIncomingCloudNotifications(incoming).catch(() => {});
@@ -2689,7 +2976,7 @@ export class AppStore {
       this.updateCloudSyncIdleStatus();
     }
     if (enabledSchedule && this.settings.cloudSyncEnabled) {
-      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods);
+      recordScheduleUpsert(this.cloudSyncState, this.settings.termStartDate, this.schedule.periods, this.schedule);
       this.persistAndScheduleCloudSync();
     }
     this.notify();
@@ -2825,7 +3112,7 @@ export class AppStore {
 
   private async currentCloudDeviceIdentity(): Promise<CloudDeviceIdentity> {
     const deviceId = await this.ensureCloudDeviceId();
-    const version = this.currentVersion.trim().length > 0 ? this.currentVersion.trim() : '1.7';
+    const version = this.currentVersion.trim().length > 0 ? this.currentVersion.trim() : '1.9.0';
     return detectCloudDeviceIdentity(deviceId, this.settings.cloudAccountDeviceName, version);
   }
 
@@ -3021,7 +3308,7 @@ export class AppStore {
       const identity = detectCloudDeviceIdentity(
         pending.deviceId || await this.ensureCloudDeviceId(),
         pending.deviceName || this.settings.cloudAccountDeviceName,
-        this.currentVersion.trim() || '1.7'
+        this.currentVersion.trim() || '1.9.0'
       );
       const claim = await CloudAccountService.claimRegistration(
         pending.serverUrl || DEFAULT_CLOUD_SERVER_URL,
@@ -3568,11 +3855,15 @@ export class AppStore {
     items: CloudNotificationItem[],
     latestSeq?: number
   ): Promise<number> {
-    const unseen = collectUnseenNotifications(this.cloudNotificationState, items, latestSeq);
-    if (unseen.length > 0 || (typeof latestSeq === 'number' && latestSeq > 0)) {
+    const currentDeviceId = this.settings.cloudSyncDeviceId.trim();
+    const unseen = collectUnseenNotifications(this.cloudNotificationState, items, latestSeq, currentDeviceId);
+    if (unseen.length > 0 || (typeof latestSeq === 'number' && latestSeq > 0) || items.length > 0) {
       await this.database.saveCloudNotificationInboxState(this.cloudNotificationState).catch(() => {});
     }
     for (const item of unseen) {
+      if (!shouldAcceptCloudNotification(item, currentDeviceId)) {
+        continue;
+      }
       await this.publishCloudLocalNotification(item);
     }
     return unseen.length;
@@ -3625,6 +3916,10 @@ export class AppStore {
     const next = AppSettings.from(this.settings);
     next.cloudPushCategory = normalizeCloudPushCategory(pushCategory);
     next.cloudPushProfile = normalizeCloudPushProfile(pushProfile);
+    next.cloudPushExternalChannelType = normalizeCloudPushExternalChannelType(next.cloudPushExternalChannelType);
+    next.cloudPushExternalChannelUrl = next.cloudPushExternalChannelUrl.trim();
+    next.cloudPushExternalChannelToken = next.cloudPushExternalChannelToken.trim();
+    next.updateSource = normalizeUpdateSource(next.updateSource);
     await this.database.saveSettings(next);
     this.settings = next;
     if (this.settings.cloudPushEnabled && this.cloudPushRegisteredUrl.length > 0 &&
@@ -3637,6 +3932,17 @@ export class AppStore {
         patch.pushCategory = next.cloudPushCategory;
         patch.pushProfile = next.cloudPushProfile;
         patch.enableSseNotifications = this.settings.cloudSyncEnabled && this.settings.cloudSyncOnNewItem;
+        if (next.cloudPushExternalChannelType.length > 0 && next.cloudPushExternalChannelUrl.length > 0) {
+          const channel = new CloudPushExternalChannel();
+          channel.type = next.cloudPushExternalChannelType;
+          channel.url = next.cloudPushExternalChannelUrl;
+          channel.token = next.cloudPushExternalChannelToken;
+          channel.name = `鸿蒙端 ${next.cloudPushExternalChannelType}`;
+          channel.enabled = true;
+          patch.channels = [channel];
+        } else {
+          patch.channels = [];
+        }
         await CloudPushService.patchDeviceSettings(
           this.cloudPushRegisteredUrl,
           this.settings.cloudPushDeviceId,
@@ -3704,7 +4010,7 @@ export class AppStore {
       const scope = this.currentCloudSyncScope();
       if (!this.cloudSyncState.initialSeeded && this.cloudSyncState.cursorRev === 0) {
         seedInitialPending(this.cloudSyncState, this.manualTodos, this.localState,
-          Date.now(), this.settings.termStartDate, this.schedule.periods, scope);
+          Date.now(), this.settings.termStartDate, this.schedule.periods, scope, this.schedule);
       }
       const built = buildSyncRequest(this.cloudSyncState, scope);
       const req = built[0];
@@ -3724,19 +4030,70 @@ export class AppStore {
         await this.database.saveLocalState(nextLocal);
         this.localState = nextLocal;
       }
+      let appConfigApplied = false;
+      if (outcome.appConfigChanged && outcome.pulledAppConfig !== null) {
+        const nextSettings = AppSettings.from(this.settings);
+        if (applyAppConfigSnapshot(nextSettings, outcome.pulledAppConfig)) {
+          await this.database.saveSettings(nextSettings);
+          this.settings = nextSettings;
+          if (this.context) {
+            applyAppColorMode(this.context, this.settings.themeModeIndex);
+            applySystemBars(this.context, this.isDark()).catch(() => {});
+          }
+          this.currentWeek = Math.max(1, Math.min(30, computeWeekNumber(new Date(), this.settings.termStartDate) ?? 1));
+          this.reclassifyWaterCache(this.waterCache);
+          appConfigApplied = true;
+        }
+      }
       if (outcome.scheduleChanged) {
-        if (outcome.pulledPeriods !== null && outcome.pulledPeriods.length > 0 &&
-          Timetable.validatePeriods(outcome.pulledPeriods).length === 0) {
+        const hasValidPulledPeriods = outcome.pulledPeriods !== null && outcome.pulledPeriods.length > 0 &&
+          Timetable.validatePeriods(outcome.pulledPeriods).length === 0;
+        const hasPulledPeriodSchedules = outcome.pulledPeriodSchedules !== null &&
+          outcome.pulledPeriodSchedules.length > 0;
+        if (hasValidPulledPeriods || outcome.remoteIncludedScheduleCourses ||
+          outcome.pulledActiveTimetableId !== null || hasPulledPeriodSchedules) {
           const nextSchedule = new ScheduleFile();
           nextSchedule.schemaVersion = this.schedule.schemaVersion;
-          nextSchedule.periods = outcome.pulledPeriods;
-          nextSchedule.items = this.schedule.items.map((item: ScheduleItem) => {
-            const updated = ScheduleItem.from(item);
-            const times = Timetable.resolveTime(updated, nextSchedule.periods);
-            updated.startTime = times[0];
-            updated.endTime = times[1];
-            return updated;
-          });
+          nextSchedule.periods = hasValidPulledPeriods
+            ? (outcome.pulledPeriods as PeriodSlot[])
+            : this.schedule.periods;
+          nextSchedule.periodSchedules = hasPulledPeriodSchedules
+            ? (outcome.pulledPeriodSchedules as PeriodScheduleProfile[])
+            : this.schedule.periodSchedules;
+          if (outcome.remoteIncludedScheduleCourses) {
+            const sourceItems = outcome.pulledScheduleItems !== null
+              ? outcome.pulledScheduleItems
+              : this.schedule.items;
+            nextSchedule.items = sourceItems.map((item: ScheduleItem) => {
+              const updated = ScheduleItem.from(item);
+              const times = Timetable.resolveTime(updated, nextSchedule.periods);
+              updated.startTime = times[0];
+              updated.endTime = times[1];
+              return updated;
+            });
+            nextSchedule.overrides = outcome.pulledScheduleOverrides !== null
+              ? outcome.pulledScheduleOverrides
+              : this.schedule.overrides;
+            nextSchedule.timetables = outcome.pulledTimetables !== null
+              ? outcome.pulledTimetables
+              : this.schedule.timetables;
+            nextSchedule.activeTimetableId = outcome.pulledActiveTimetableId !== null
+              ? outcome.pulledActiveTimetableId
+              : this.schedule.activeTimetableId;
+          } else {
+            nextSchedule.items = this.schedule.items.map((item: ScheduleItem) => {
+              const updated = ScheduleItem.from(item);
+              const times = Timetable.resolveTime(updated, nextSchedule.periods);
+              updated.startTime = times[0];
+              updated.endTime = times[1];
+              return updated;
+            });
+            nextSchedule.overrides = this.schedule.overrides;
+            nextSchedule.timetables = this.schedule.timetables;
+            nextSchedule.activeTimetableId = outcome.pulledActiveTimetableId !== null
+              ? outcome.pulledActiveTimetableId
+              : this.schedule.activeTimetableId;
+          }
           await this.database.saveSchedule(nextSchedule);
           this.schedule = nextSchedule;
         }
@@ -3746,7 +4103,7 @@ export class AppStore {
           this.currentWeek = Math.max(1, Math.min(30, computeWeekNumber(new Date(), this.settings.termStartDate) ?? 1));
         }
       }
-      if (outcome.manualTodosChanged || outcome.localStateChanged || outcome.scheduleChanged) {
+      if (outcome.manualTodosChanged || outcome.localStateChanged || outcome.scheduleChanged || appConfigApplied) {
         this.rebuildTodos();
         await this.refreshReminders();
       }
@@ -4023,6 +4380,10 @@ export class AppStore {
             updatedSettings.universityId = ykt.detectedUniversityId;
             this.settings = updatedSettings;
             this.database.saveSettings(updatedSettings).catch(() => {});
+            if (this.settings.cloudSyncEnabled) {
+              recordAppConfigUpsert(this.cloudSyncState, this.settings);
+              this.persistAndScheduleCloudSync();
+            }
           }
           if (ykt.canReplace) {
             items = items.filter((item: TodoItem) => item.source() !== TodoSource.Ykt).concat(ykt.items);
@@ -4041,7 +4402,10 @@ export class AppStore {
     if (this.settings.enableChaoxing && chaoxingCookie.length > 0) {
       tasks.push((async (): Promise<void> => {
         try {
-          const chaoxing = await this.syncService.syncChaoxing(chaoxingCookie, this.courses);
+          const timetableNames: string[] = this.schedule.items
+            .filter((s: ScheduleItem) => s.term === 0 || s.term === this.settings.term)
+            .map((s: ScheduleItem) => s.name);
+          const chaoxing = await this.syncService.syncChaoxing(chaoxingCookie, this.courses, timetableNames);
           if (!this.isCurrentRun(runId)) {
             return;
           }
@@ -4590,6 +4954,10 @@ export class AppStore {
     if (this.context && url.length > 0) {
       await this.context.openLink(url);
     }
+  }
+
+  async openTodoSourceApp(source: TodoSource, fallbackUrl: string): Promise<string> {
+    return await openSourceAppOrFallback(this.context, source, fallbackUrl);
   }
 
   private rebuildTodos(): void {

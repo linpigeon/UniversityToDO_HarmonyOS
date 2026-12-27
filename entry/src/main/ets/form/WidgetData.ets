@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { AppDatabase } from '../data/AppDatabase';
-import { contains } from '../model/AppSettings';
+import { contains, setMarker } from '../model/AppSettings';
 import { TodoItem, TodoKind, TodoPriority, TodoSource, TodoStatus } from '../model/TodoItem';
 import { computeWeekNumber, formatDateTime, startOfDay } from '../common/DateUtils';
 import { Timetable } from '../service/Timetable';
@@ -24,6 +24,30 @@ export class WidgetData {
     const database = new AppDatabase();
     await database.initializeWidget(context);
     return database;
+  }
+
+  static async toggleTodoDone(database: AppDatabase, todoId: string, tab: string = 'myday'): Promise<boolean> {
+    const id = todoId.trim();
+    if (id.length === 0) {
+      return false;
+    }
+    const items = database.loadCache().items.concat(database.loadManualTodos());
+    const target = items.find((item: TodoItem): boolean => item.id === id);
+    const local = database.loadLocalState();
+    const isAnnouncement = tab === 'announcement' ||
+      (target !== undefined && target.kind === TodoKind.Announcement);
+    if (isAnnouncement) {
+      const nextRead = !contains(local.readAnnouncements, id);
+      local.readAnnouncements = setMarker(local.readAnnouncements, id, nextRead);
+    } else {
+      if (target !== undefined && target.status === TodoStatus.Completed) {
+        return false;
+      }
+      const nextDone = !contains(local.done, id);
+      local.done = setMarker(local.done, id, nextDone);
+    }
+    await database.saveLocalState(local);
+    return true;
   }
 
   static dateLabel(now: Date = new Date()): string {

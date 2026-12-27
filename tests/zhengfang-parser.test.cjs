@@ -153,4 +153,109 @@ assert.strictEqual(renameOutcome.result.updated, 1);
 assert.strictEqual(renameOutcome.items[0].name, '【调】大学物理');
 assert.strictEqual(renameOutcome.items[0].id, 'slot-1');
 
+// 6. 正方双左侧列表格（时间段 | 节次 | 星期一 | ...）+ 调课变体 + 单节列表 + 反向保护
+const { parsePeriodLabel } = require('../entry/src/main/ets/service/ZhengfangParser.ets');
+const { stripTags } = require('../entry/src/main/ets/service/ZhengfangHtml.ets');
+
+// 6.1 双左侧列表格中【调】信号与系统☆仅写周次，依赖 col 1 节次列解析成功
+const twoColTableHtml = `
+<table>
+  <tr><th>时间段</th><th>节次</th><th>星期一</th><th>星期二</th></tr>
+  <tr>
+    <td rowspan="2">上午</td>
+    <td>1-2</td>
+    <td><u class='title showJxbtkjl'>【调】信号与系统☆</u><p>10周(调)</p><p>邱杨</p><p>六教 M305</p></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td>3-4</td>
+    <td></td>
+    <td><u class='title showJxbtkjl'>【调】信号与系统☆</u><p>(3-4节)12周</p><p>邱杨</p><p>六教 M305</p></td>
+  </tr>
+</table>`;
+const twoColParsed = parseSnapshot(twoColTableHtml, 202601, periods);
+assert.strictEqual(twoColParsed.warnings.length, 0);
+assert.strictEqual(twoColParsed.items.length, 2);
+assert.strictEqual(twoColParsed.items[0].name, '【调】信号与系统☆');
+assert.strictEqual(twoColParsed.items[0].weekday, 1);
+assert.strictEqual(twoColParsed.items[0].startPeriod, 1);
+assert.strictEqual(twoColParsed.items[0].endPeriod, 2);
+assert.strictEqual(twoColParsed.items[0].startWeek, 10);
+assert.strictEqual(twoColParsed.items[0].endWeek, 10);
+assert.strictEqual(twoColParsed.items[0].weekParity, WeekParity.Every);
+assert.strictEqual(twoColParsed.items[1].weekday, 2);
+assert.strictEqual(twoColParsed.items[1].startPeriod, 3);
+assert.strictEqual(twoColParsed.items[1].endPeriod, 4);
+assert.strictEqual(twoColParsed.items[1].startWeek, 12);
+
+// 6.2 stripTags 正确分隔 <u>...</u><p>(1-2节)10周</p>
+const stripped = stripTags("<u class='title showJxbtkjl'>【调】信号与系统☆</u><p>(1-2节)10周</p>");
+assert.strictEqual(stripped, '【调】信号与系统☆\n(1-2节)10周');
+
+// 6.3 调课周次变体与节次兼容
+const diWeek = parseWeekRange('第10周');
+assert.strictEqual(diWeek.length, 1);
+assert.strictEqual(diWeek[0].startWeek, 10);
+assert.strictEqual(diWeek[0].endWeek, 10);
+assert.strictEqual(diWeek[0].parity, WeekParity.Every);
+
+const adjWeek = parseWeekRange('10周(调)');
+assert.strictEqual(adjWeek.length, 1);
+assert.strictEqual(adjWeek[0].startWeek, 10);
+assert.strictEqual(adjWeek[0].parity, WeekParity.Every);
+
+const spaceSep = parseWeekRange('1-5周 7-16周');
+assert.strictEqual(spaceSep.length, 2);
+assert.strictEqual(spaceSep[0].startWeek, 1);
+assert.strictEqual(spaceSep[0].endWeek, 5);
+assert.strictEqual(spaceSep[1].startWeek, 7);
+assert.strictEqual(spaceSep[1].endWeek, 16);
+
+const tildeMakeup = parseWeekRange('5~7周(单),10周(补)');
+assert.strictEqual(tildeMakeup.length, 2);
+assert.strictEqual(tildeMakeup[0].startWeek, 5);
+assert.strictEqual(tildeMakeup[0].endWeek, 7);
+assert.strictEqual(tildeMakeup[0].parity, WeekParity.Odd);
+assert.strictEqual(tildeMakeup[1].startWeek, 10);
+assert.strictEqual(tildeMakeup[1].endWeek, 10);
+assert.strictEqual(tildeMakeup[1].parity, WeekParity.Every);
+
+const barePeriodPrefix = parseWeekRange('1-2节 10周');
+assert.strictEqual(barePeriodPrefix.length, 1);
+assert.strictEqual(barePeriodPrefix[0].startWeek, 10);
+
+const evenAndSingle = parseWeekRange('2-14周(双),15周');
+assert.strictEqual(evenAndSingle.length, 2);
+assert.strictEqual(evenAndSingle[0].parity, WeekParity.Even);
+assert.strictEqual(evenAndSingle[1].startWeek, 15);
+assert.strictEqual(evenAndSingle[1].parity, WeekParity.Every);
+
+const tildePeriod = parsePeriodLabel('1~2节');
+assert.ok(tildePeriod !== null);
+assert.strictEqual(tildePeriod.startPeriod, 1);
+assert.strictEqual(tildePeriod.endPeriod, 2);
+
+const commaPeriod = parsePeriodLabel('1,2节');
+assert.ok(commaPeriod !== null);
+assert.strictEqual(commaPeriod.startPeriod, 1);
+assert.strictEqual(commaPeriod.endPeriod, 2);
+
+// 6.4 单节列表视图 id="jc_5-5"
+const singlePeriodListHtml = `<tbody id="xq_5"><tr><td id="jc_5-5"></td><td><div class="timetable_con">` +
+  `<span class="title">形式与政策</span><span>周数：第10周</span><span>教师：赵六</span><span>上课地点：一教 105</span>` +
+  `</div></td></tr></tbody>`;
+const singleListBlocks = extractListViewBlocks(singlePeriodListHtml);
+assert.strictEqual(singleListBlocks.length, 1);
+assert.strictEqual(singleListBlocks[0].periodText, '5');
+const singleListParsed = fromListViewBlocks(singleListBlocks, 202601, periods);
+assert.strictEqual(singleListParsed.warnings.length, 0);
+assert.strictEqual(singleListParsed.items.length, 1);
+assert.strictEqual(singleListParsed.items[0].startPeriod, 5);
+assert.strictEqual(singleListParsed.items[0].endPeriod, 5);
+assert.strictEqual(singleListParsed.items[0].startWeek, 10);
+
+// 6.5 反向保护：课程代码与学时字符串不得误判为周次
+assert.deepStrictEqual(parseWeekRange('(2026-2027-1)-B32211'), []);
+assert.deepStrictEqual(parseWeekRange('理论:42,实践:3'), []);
+
 console.log('正方课表单双周与列表地点空格解析测试通过');

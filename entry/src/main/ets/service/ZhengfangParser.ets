@@ -109,12 +109,19 @@ export function parseWeekRange(text: string): WeekSegment[] {
   if (text.trim().length === 0) {
     return segments;
   }
-  const body = text.trim().replace(/[（(][^）)]*节[^）)]*[）)]/g, ' ').trim();
+  let body = text.trim()
+    .replace(/[（(][^）)]*节[^）)]*[）)]/g, ' ')
+    .replace(/^(?:第\s*)?\d+(?:\s*[-~～至到]\s*\d+)?\s*节\s*/, '')
+    .replace(/[（(]\s*(?:调课?|补课?|停课?|重修|新增|改)\s*[）)]/g, ' ')
+    .replace(/调课|补课/g, ' ')
+    .replace(/[~～至到—–]/g, '-')
+    .replace(/\s*-\s*/g, '-')
+    .trim();
   if (body.length === 0) {
     return segments;
   }
 
-  const parts = body.split(/[,，;；、]/);
+  const parts = body.split(/[,，;；、]+|\s+(?=(?:第\s*)?\d)/);
   const parsedParts: ParsedWeekPart[] = [];
   for (const rawPart of parts) {
     const trimmedPart = rawPart.trim();
@@ -131,6 +138,7 @@ export function parseWeekRange(text: string): WeekSegment[] {
     const parity = hasOdd ? WeekParity.Odd : hasEven ? WeekParity.Even : WeekParity.Every;
     const part = trimmedPart
       .replace(/[()（）]/g, '')
+      .replace(/^第\s*/, '')
       .split('周').join('')
       .split('单').join('')
       .split('双').join('')
@@ -147,7 +155,8 @@ export function parseWeekRange(text: string): WeekSegment[] {
     if (start < 1 || end < start || start > Timetable.MAX_WEEK || end > Timetable.MAX_WEEK) {
       return [];
     }
-    parsedParts.push(new ParsedWeekPart(new WeekSegment(start, end, parity), hasZhou, hasExplicitParity));
+    const finalParity = start === end && !hasExplicitParity ? WeekParity.Every : parity;
+    parsedParts.push(new ParsedWeekPart(new WeekSegment(start, end, finalParity), hasZhou, hasExplicitParity));
   }
 
   if (parsedParts.length > 1) {
@@ -181,7 +190,9 @@ export function parsePeriodLabel(text: string): PeriodRange | null {
   if (text.trim().length === 0) {
     return null;
   }
-  const body = trimParens(removePeriodMarks(text));
+  const body = trimParens(removePeriodMarks(text))
+    .replace(/[~～至到—–]/g, '-')
+    .trim();
   if (body.length === 0) {
     return null;
   }
@@ -191,6 +202,16 @@ export function parsePeriodLabel(text: string): PeriodRange | null {
   if (range !== null) {
     start = Number(range[1]);
     end = Number(range[2]);
+  } else if (/^\d+(?:[,，]\d+)+$/.test(body)) {
+    const tokens = body.split(/[,，]/);
+    const first = Number(tokens[0]);
+    for (let index = 1; index < tokens.length; index++) {
+      if (Number(tokens[index]) !== first + index) {
+        return null;
+      }
+    }
+    start = first;
+    end = first + tokens.length - 1;
   } else if (body.length === 4 && allDigits(body)) {
     start = Number(body.substring(0, 2));
     end = Number(body.substring(2, 4));
@@ -217,12 +238,19 @@ export function extractPeriodFromMixed(text: string): PeriodRange | null {
       return parsed;
     }
   }
-  const withJie = /(\d+)\s*-\s*(\d+)\s*节/.exec(text);
+  const withJie = /(\d+)\s*[-~～至到—–]\s*(\d+)\s*节/.exec(text);
   if (withJie !== null) {
     const start = Number(withJie[1]);
     const end = Number(withJie[2]);
     if (start >= 1 && end >= start && end <= Timetable.MAX_PERIOD) {
       return new PeriodRange(start, end);
+    }
+  }
+  const commaJie = /(\d+(?:\s*[,，]\s*\d+)+)\s*节/.exec(text);
+  if (commaJie !== null) {
+    const parsedComma = parsePeriodLabel(commaJie[1]);
+    if (parsedComma !== null) {
+      return parsedComma;
     }
   }
   const single = /第\s*(\d+)\s*节/.exec(text);
@@ -353,7 +381,11 @@ export function fromListViewBlocks(blocks: ListViewBlock[], term: number, period
     const range = parsePeriodLabel(block.periodText);
     const weeks = parseWeekRange(block.weekText);
     if (name.length === 0 || range === null || weeks.length === 0) {
-      warnings.push(`「${name.length > 0 ? name : '空课块'}」无法识别周次或节次`);
+      const rawWeek = block.weekText.trim();
+      const rawPeriod = block.periodText.trim();
+      warnings.push(
+        `「${name.length > 0 ? name : '空课块'}」无法识别周次或节次（周:${rawWeek.length > 0 ? rawWeek : '空'} / 节:${rawPeriod.length > 0 ? rawPeriod : '空'}）`
+      );
       continue;
     }
     for (const segment of weeks) {
@@ -458,7 +490,15 @@ function blockToItems(lines: string[], weekday: number, fallback: PeriodRange | 
     range = fallback;
   }
   if (name.length === 0 || weeks.length === 0 || range === null) {
-    warnings.push(`「${name.length > 0 ? name : '空课块'}」无法识别周次或节次`);
+    const rawWeek = weekLine.trim().length > 0
+      ? weekLine.trim()
+      : lines.slice(1).join(' ').trim().substring(0, 40);
+    const rawPeriod = periodLine.trim().length > 0
+      ? periodLine.trim()
+      : (fallback !== null ? `${fallback.startPeriod}-${fallback.endPeriod}` : '');
+    warnings.push(
+      `「${name.length > 0 ? name : '空课块'}」无法识别周次或节次（周:${rawWeek.length > 0 ? rawWeek : '空'} / 节:${rawPeriod.length > 0 ? rawPeriod : '空'}）`
+    );
     return new ParsedSchedule(items, warnings);
   }
 
@@ -505,10 +545,28 @@ export function fromTableRows(rows: string[][], term: number, periods: PeriodSlo
     return new ParsedSchedule(items, warnings);
   }
 
+  let firstWeekdayCol = Number.MAX_SAFE_INTEGER;
+  weekdayByCol.forEach((_: number, key: number) => {
+    if (key < firstWeekdayCol) {
+      firstWeekdayCol = key;
+    }
+  });
+  if (firstWeekdayCol === Number.MAX_SAFE_INTEGER) {
+    firstWeekdayCol = 1;
+  }
+
   for (let rowIndex = headerIndex + 1; rowIndex < rows.length; rowIndex++) {
     const row = rows[rowIndex];
-    const rowPeriod = parsePeriodLabel(row.length > 0 ? row[0] : '');
-    for (let col = 1; col < row.length; col++) {
+    let rowPeriod: PeriodRange | null = null;
+    const leftLimit = Math.min(firstWeekdayCol, row.length);
+    for (let leftCol = 0; leftCol < leftLimit; leftCol++) {
+      const candidate = parsePeriodLabel(row[leftCol]);
+      if (candidate !== null) {
+        rowPeriod = candidate;
+        break;
+      }
+    }
+    for (let col = firstWeekdayCol; col < row.length; col++) {
       const weekday = weekdayByCol.get(col);
       if (weekday === undefined) {
         continue;

@@ -97,6 +97,50 @@ export class ChaoxingNoticePage {
   lastPage: number = 1;
 }
 
+export class ChaoxingActivityItem {
+  activeId: number = 0;
+  courseId: number = 0;
+  clazzId: number = 0;
+  courseName: string = '';
+  kind: string = '';
+  title: string = '';
+  status: TodoStatus = TodoStatus.NotStarted;
+  platformStatusText: string = '';
+  startAt: number | null = null;
+  endAt: number | null = null;
+  remainingMs: number | null = null;
+  sourceUrl: string = '';
+}
+
+export class ChaoxingGroupSubmitStatus {
+  submitted: boolean = false;
+  isMarked: boolean = false;
+}
+
+export function chaoxingActiveListUrl(courseId: number, clazzId: number, fid: string,
+  timestampMs: number = Date.now()): string {
+  const safeFid = fid.trim().length > 0 ? fid.trim() : '0';
+  const ts = Number.isFinite(timestampMs) ? Math.floor(timestampMs) : Date.now();
+  return `https://mobilelearn.chaoxing.com/v2/apis/active/student/activelist?fid=${encodeURIComponent(safeFid)}&courseId=${courseId}&classId=${clazzId}&showNotStartedActive=0&_=${ts}`;
+}
+
+export function chaoxingGroupTaskDetailUrl(activeId: number, courseId: number, clazzId: number, fid: string): string {
+  const safeFid = fid.trim().length > 0 ? fid.trim() : '0';
+  return `https://mobilelearn.chaoxing.com/page/renwuNew/stu/taskDetailStuForAnswer_new?activeId=${activeId}&courseId=${courseId}&classId=${clazzId}&fid=${encodeURIComponent(safeFid)}&timetable=0`;
+}
+
+export function chaoxingGroupTaskMyInfoUrl(activeId: number, puid: string): string {
+  return `https://mobilelearn.chaoxing.com/v2/apis/taskStu/getMyGroupInfo?activeId=${activeId}&puid=${encodeURIComponent(puid.trim())}`;
+}
+
+export function chaoxingTopicDiscussInfoUrl(activeId: number): string {
+  return `https://mobilelearn.chaoxing.com/v2/apis/discuss/getTopicDiscussInfo?activeId=${activeId}`;
+}
+
+export function chaoxingActiveListPageUrl(courseId: number, clazzId: number, personId: number): string {
+  return `https://mobilelearn.chaoxing.com/page/active/stuActiveList?courseid=${courseId}&clazzid=${clazzId}&cpi=${personId}&ut=s`;
+}
+
 function formatScoreNumber(score: number): string {
   const rounded = Math.round(score * 100) / 100;
   return `${rounded}`;
@@ -432,6 +476,179 @@ export function parseChaoxingNoticeList(jsonText: string): ChaoxingNoticePage {
     page.items.push(notice);
   }
   return page;
+}
+
+function parseChaoxingActivityTimestamp(val: Object | null | undefined): number | null {
+  if (val === undefined || val === null) {
+    return null;
+  }
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val > 0 ? Math.trunc(val) : null;
+  }
+  if (typeof val === 'string') {
+    const text = val.trim();
+    if (text.length === 0 || text === '0') {
+      return null;
+    }
+    if (/^\d+$/.test(text)) {
+      const numeric = Number(text);
+      return Number.isFinite(numeric) && numeric > 0 ? Math.trunc(numeric) : null;
+    }
+    const beijing = parseBeijingDate(text);
+    if (beijing !== null) {
+      return beijing;
+    }
+    const parsed = Date.parse(text.includes('T') ? text : `${text.replace(' ', 'T')}+08:00`);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
+  }
+  return null;
+}
+
+function parseJsonObjectSafe(json: string): Record<string, Object | null> | null {
+  try {
+    const parsed = JSON.parse(json) as Object;
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, Object | null>;
+    }
+  } catch (_) {
+  }
+  return null;
+}
+
+function readJsonRecordField(obj: Record<string, Object | null>, key: string): Record<string, Object | null> | null {
+  const val = obj[key];
+  if (val !== undefined && val !== null && typeof val === 'object' && !Array.isArray(val)) {
+    return val as Record<string, Object | null>;
+  }
+  return null;
+}
+
+export function parseChaoxingCourseActivities(
+  json: string,
+  courseId: number,
+  clazzId: number,
+  courseName: string,
+  fid: string,
+  personId: number
+): ChaoxingActivityItem[] {
+  const root = parseJsonObjectSafe(json);
+  if (root === null) {
+    return [];
+  }
+  const data = readJsonRecordField(root, 'data');
+  if (data === null) {
+    return [];
+  }
+  const rawList = data['activeList'];
+  if (!Array.isArray(rawList)) {
+    return [];
+  }
+
+  const result: ChaoxingActivityItem[] = [];
+  const seenIds = new Set<number>();
+  const rawArray = rawList as Object[];
+  for (let i = 0; i < rawArray.length; i++) {
+    const rawEntry = rawArray[i];
+    if (rawEntry === undefined || rawEntry === null || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+      continue;
+    }
+    const entry = rawEntry as Record<string, Object | null>;
+    const activeId = readJsonLong(entry, 'id');
+    if (activeId <= 0 || seenIds.has(activeId)) {
+      continue;
+    }
+    const resolvedType = readJsonLong(entry, 'activeType') || readJsonLong(entry, 'type');
+    if (resolvedType !== 35 && resolvedType !== 5) {
+      continue;
+    }
+    seenIds.add(activeId);
+
+    const kind = resolvedType === 35 ? 'group_task' : 'topic_discuss';
+    const rawTitle = cleanHtml(readJsonScalarText(entry, 'nameOne'));
+    const title = rawTitle.length > 0 ? rawTitle : (kind === 'group_task' ? '分组任务' : '主题讨论');
+    const startAt = parseChaoxingActivityTimestamp(entry['startTime']);
+    const endAt = parseChaoxingActivityTimestamp(entry['endTime']);
+    const nameFour = cleanHtml(readJsonScalarText(entry, 'nameFour'));
+    const remainingMs = nameFour.length > 0 ? relativeMilliseconds(nameFour) : null;
+    const statusCode = readJsonLong(entry, 'status');
+
+    const item = new ChaoxingActivityItem();
+    item.activeId = activeId;
+    item.courseId = courseId;
+    item.clazzId = clazzId;
+    item.courseName = courseName;
+    item.kind = kind;
+    item.title = title;
+    item.startAt = startAt;
+    item.endAt = endAt;
+    item.remainingMs = remainingMs;
+    if (statusCode === 2) {
+      item.status = TodoStatus.Completed;
+      item.platformStatusText = kind === 'group_task' ? '分组任务 · 已结束' : '主题讨论 · 已结束';
+    } else {
+      item.status = TodoStatus.NotStarted;
+      item.platformStatusText = kind === 'group_task' ? '分组任务 · 未提交' : '主题讨论 · 进行中';
+    }
+    item.sourceUrl = kind === 'group_task'
+      ? chaoxingGroupTaskDetailUrl(activeId, courseId, clazzId, fid)
+      : chaoxingActiveListPageUrl(courseId, clazzId, personId);
+    result.push(item);
+  }
+  return result;
+}
+
+export function parseChaoxingGroupTaskSubmissionStatus(json: string): ChaoxingGroupSubmitStatus {
+  const result = new ChaoxingGroupSubmitStatus();
+  const root = parseJsonObjectSafe(json);
+  if (root === null) {
+    return result;
+  }
+  const data = readJsonRecordField(root, 'data');
+  if (data === null) {
+    return result;
+  }
+  const taskGroupInfo = readJsonRecordField(data, 'taskGroupInfo');
+  if (taskGroupInfo !== null) {
+    const submitStatus = readJsonLong(taskGroupInfo, 'submitStatus');
+    const stusubnum = readJsonLong(taskGroupInfo, 'stusubnum');
+    const submitTime = readJsonScalarText(taskGroupInfo, 'submitTime').trim();
+    if (submitStatus > 0 || stusubnum > 0 || (submitTime.length > 0 && submitTime !== '0')) {
+      result.submitted = true;
+    }
+    const ifMark = readJsonLong(taskGroupInfo, 'ifMark');
+    const ifMarkGroup = readJsonLong(taskGroupInfo, 'ifMarkGroup');
+    if (ifMark > 0 || ifMarkGroup > 0) {
+      result.isMarked = true;
+    }
+  }
+  const pptUserAttend = readJsonRecordField(data, 'pptUserAttend');
+  if (pptUserAttend !== null) {
+    const attendStatus = readJsonLong(pptUserAttend, 'status');
+    const submittime = readJsonScalarText(pptUserAttend, 'submittime').trim();
+    if (attendStatus > 0 || (submittime.length > 0 && submittime !== '0')) {
+      result.submitted = true;
+    }
+  }
+  return result;
+}
+
+export function parseChaoxingTopicDiscussUrl(json: string, personId: number): string {
+  const root = parseJsonObjectSafe(json);
+  if (root === null) {
+    return '';
+  }
+  const data = readJsonRecordField(root, 'data');
+  if (data === null) {
+    return '';
+  }
+  let url = readJsonScalarText(data, 'topicV3Url').trim();
+  if (url.length === 0) {
+    return '';
+  }
+  if (personId > 0) {
+    url = url.replace(/([?&]cpi=)(?=&|$)/, `$1${personId}`);
+  }
+  return url;
 }
 
 export function parseChaoxingTasks(html: string, isExam: boolean, anchor: number): TodoItem[] {

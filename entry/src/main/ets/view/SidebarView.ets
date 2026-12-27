@@ -20,6 +20,16 @@ import {
   subSurfaceBg
 } from './Glass';
 
+class SidebarSectionDef {
+  readonly title: string;
+  readonly keys: string[];
+
+  constructor(title: string, keys: string[]) {
+    this.title = title;
+    this.keys = keys;
+  }
+}
+
 class SidebarSection {
   readonly title: string;
   readonly items: NavigationItem[];
@@ -64,16 +74,16 @@ export struct SidebarView {
 
   private visibleItems(): NavigationItem[] {
     return this.store.navigation.filter((item: NavigationItem): boolean => {
-      if (!this.showMovedItems && (item.key === 'timetable' || item.key === 'utility')) {
-        return false;
-      }
       if (item.key === 'utility' && !this.store.settings.enableUtilityModule) {
         return false;
       }
       if (item.key === 'exams' && !this.store.settings.enableJwAcademic) {
         return false;
       }
-      if (item.key === 'course' && !this.store.settings.enableChaoxing) {
+      if (item.key === 'platform_chaoxing' && !this.store.settings.enableChaoxing) {
+        return false;
+      }
+      if (item.key === 'platform_pigai' && !this.store.settings.enablePigai) {
         return false;
       }
       return true;
@@ -82,21 +92,39 @@ export struct SidebarView {
 
   private sections(): SidebarSection[] {
     const allowed = this.visibleItems();
+    const byKey = new Map<string, NavigationItem>();
+    for (const item of allowed) {
+      byKey.set(item.key, item);
+    }
     const groups: SidebarSection[] = [];
-    const defs: Array<[string, string[]]> = [
-      ['任务视图', ['myday', 'planned', 'homework', 'course']],
-      ['校园工具', ['timetable', 'ppt', 'exams', 'utility']],
-      ['归档', ['announcement', 'completed', 'all']]
+    const defs: SidebarSectionDef[] = [
+      new SidebarSectionDef('任务视图', ['myday', 'planned', 'completed']),
+      new SidebarSectionDef('学习平台', ['platform_ykt', 'platform_chaoxing', 'platform_pigai']),
+      new SidebarSectionDef('校园工具', ['timetable', 'exams', 'utility'])
     ];
     for (const def of defs) {
-      const title = def[0];
-      const keys = def[1];
-      const items = allowed.filter((item: NavigationItem): boolean => keys.indexOf(item.key) >= 0);
-      if (items.length > 0 || (title === '校园工具' && this.shouldShowPortalEntry())) {
-        groups.push(new SidebarSection(title, items));
+      const items: NavigationItem[] = [];
+      for (const key of def.keys) {
+        const found = byKey.get(key);
+        if (found) {
+          items.push(found);
+        }
+      }
+      if (items.length > 0 || (def.title === '校园工具' && this.shouldShowPortalEntry())) {
+        groups.push(new SidebarSection(def.title, items));
       }
     }
     return groups;
+  }
+
+  private displayLabel(item: NavigationItem): string {
+    if (item.key === 'exams') {
+      return '考试';
+    }
+    if (item.key === 'utility') {
+      return '水电费';
+    }
+    return item.label;
   }
 
   private iconFor(key: string): Resource {
@@ -105,22 +133,20 @@ export struct SidebarView {
         return $r('sys.symbol.sun_max');
       case 'planned':
         return $r('sys.symbol.calendar_badge_clock');
-      case 'homework':
-        return $r('sys.symbol.square_and_pencil');
-      case 'course':
-        return $r('sys.symbol.book_pages');
-      case 'timetable':
-        return $r('sys.symbol.square_grid_2x2');
-      case 'ppt':
-        return $r('sys.symbol.doc_text');
-      case 'exams':
-        return $r('sys.symbol.doc_text');
-      case 'utility':
-        return $r('sys.symbol.bolt');
-      case 'announcement':
-        return $r('sys.symbol.horn_fill');
       case 'completed':
         return $r('sys.symbol.checkmark_circle');
+      case 'platform_ykt':
+        return $r('sys.symbol.book_pages');
+      case 'platform_chaoxing':
+        return $r('sys.symbol.doc_text');
+      case 'platform_pigai':
+        return $r('sys.symbol.square_and_pencil');
+      case 'timetable':
+        return $r('sys.symbol.square_grid_2x2');
+      case 'exams':
+        return $r('sys.symbol.calendar');
+      case 'utility':
+        return $r('sys.symbol.bolt');
       default:
         return $r('sys.symbol.list_bullet');
     }
@@ -226,11 +252,18 @@ export struct SidebarView {
                 .padding({ left: 12, top: 2, bottom: 2 })
                 .width('100%')
               ForEach(section.items, (item: NavigationItem) => {
-                Row({ space: 12 }) {
+                Row({ space: 10 }) {
+                  Column()
+                    .width(3)
+                    .height(18)
+                    .borderRadius(2)
+                    .backgroundColor(this.isItemSelected(item.key)
+                      ? accentPrimary(this.store.isDark())
+                      : Color.Transparent)
                   SymbolGlyph(this.iconFor(item.key))
                     .fontSize(18)
                     .fontColor([this.itemIconColor(this.isItemSelected(item.key), this.store.isDark())])
-                  Text(item.label)
+                  Text(this.displayLabel(item))
                     .fontSize(14)
                     .fontWeight(this.isItemSelected(item.key) ? FontWeight.Medium : FontWeight.Normal)
                     .fontColor(this.isItemSelected(item.key)
@@ -252,15 +285,15 @@ export struct SidebarView {
                       .borderRadius(999)
                       .padding({ left: 7, right: 7, top: 2, bottom: 2 })
                       .textAlign(TextAlign.Center)
-                      .constraintSize({ minWidth: 22 })
+                      .constraintSize({ minWidth: 24 })
                   }
                 }
                 .width('100%')
-                .height(44)
-                .padding({ left: 12, right: 12 })
+                .height(42)
+                .padding({ left: 10, right: 12 })
                 .borderWidth(this.isItemSelected(item.key) && this.store.useImmersiveGlass() ? 0.75 : 0)
                 .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-                .borderRadius(22)
+                .borderRadius(12)
                 .backgroundColor(this.isItemSelected(item.key)
                   ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
                   : Color.Transparent)
@@ -271,7 +304,12 @@ export struct SidebarView {
                 })
               }, (item: NavigationItem) => item.key)
               if (section.title === '校园工具' && this.shouldShowPortalEntry()) {
-                Row({ space: 12 }) {
+                Row({ space: 10 }) {
+                  Column()
+                    .width(3)
+                    .height(18)
+                    .borderRadius(2)
+                    .backgroundColor(Color.Transparent)
                   SymbolGlyph($r('sys.symbol.house'))
                     .fontSize(18)
                     .fontColor([textSecondary(this.store.isDark())])
@@ -284,9 +322,9 @@ export struct SidebarView {
                     .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .width('100%')
-                .height(44)
-                .padding({ left: 12, right: 12 })
-                .borderRadius(22)
+                .height(42)
+                .padding({ left: 10, right: 12 })
+                .borderRadius(12)
                 .backgroundColor(Color.Transparent)
                 .onClick(() => {
                   this.onNavigate();

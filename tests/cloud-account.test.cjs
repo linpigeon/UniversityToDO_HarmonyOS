@@ -69,14 +69,20 @@ const {
   detectAvatarMimeType,
   detectCloudDeviceIdentity,
   isCloudAvatarPath,
+  isSingleDevicePrivateNotification,
   MAX_AVATAR_BYTES,
-  MAX_SHOWN_NOTIFICATION_IDS
+  MAX_SHOWN_NOTIFICATION_IDS,
+  shouldAcceptCloudNotification
 } = require('../entry/src/main/ets/service/CloudAccountService.ets');
 
 (async () => {
   assert.strictEqual(DEFAULT_CLOUD_SERVER_URL, 'https://sync.pigeon-lin.top');
   assert.strictEqual(MAX_AVATAR_BYTES, 256 * 1024);
   assert.strictEqual(MAX_SHOWN_NOTIFICATION_IDS, 256);
+
+  const defaultIdentity = detectCloudDeviceIdentity('harmony-dev-1');
+  assert.strictEqual(defaultIdentity.appVersion, '1.9.0');
+  assert.strictEqual(defaultIdentity.platform, 'harmonyos');
 
   const identity = detectCloudDeviceIdentity('harmony-dev-1', '', '1.7.1');
   assert.strictEqual(identity.deviceId, 'harmony-dev-1');
@@ -382,7 +388,7 @@ const {
     header: {}
   });
   const notifResp = await CloudAccountService.fetchNotifications(DEFAULT_CLOUD_SERVER_URL, token, 'harmony-dev-1', 10, 50);
-  assert.strictEqual(calls[calls.length - 1].url, 'https://sync.pigeon-lin.top/v1/notifications?since=10&limit=50');
+  assert.strictEqual(calls[calls.length - 1].url, 'https://sync.pigeon-lin.top/v1/notifications?since=10&limit=50&deviceId=harmony-dev-1');
   assert.strictEqual(notifResp.latestSeq, 12);
   assert.strictEqual(notifResp.items.length, 2);
 
@@ -413,6 +419,53 @@ const {
   assert.strictEqual(inbox.shownIds[0], 'bulk-5');
   assert.strictEqual(inbox.shownIds[255], 'bulk-260');
 
+  // 8.5 Single-device private notification isolation (test-push & session_expired)
+  assert.strictEqual(isSingleDevicePrivateNotification('test-push:123', 'system'), true);
+  assert.strictEqual(isSingleDevicePrivateNotification('any-id', 'test'), true);
+  assert.strictEqual(isSingleDevicePrivateNotification('any-id', 'session_expired'), true);
+  assert.strictEqual(isSingleDevicePrivateNotification('sessionExpired-1', 'system'), true);
+  assert.strictEqual(isSingleDevicePrivateNotification('hw-101', 'homework'), false);
+
+  const foreignTestPush = new CloudNotificationItem();
+  foreignTestPush.seq = 400;
+  foreignTestPush.id = 'test-push:123';
+  foreignTestPush.kind = 'test';
+  foreignTestPush.sourceDeviceId = 'win-pc-1';
+  assert.strictEqual(shouldAcceptCloudNotification(foreignTestPush, 'harmony-dev-1'), false);
+
+  const foreignSessionExpired = new CloudNotificationItem();
+  foreignSessionExpired.seq = 401;
+  foreignSessionExpired.id = 'sessionExpired-1';
+  foreignSessionExpired.kind = 'session_expired';
+  foreignSessionExpired.sourceDeviceId = 'android-2';
+  assert.strictEqual(shouldAcceptCloudNotification(foreignSessionExpired, 'harmony-dev-1'), false);
+
+  const ownTestPush = new CloudNotificationItem();
+  ownTestPush.seq = 402;
+  ownTestPush.id = 'test-push:456';
+  ownTestPush.kind = 'test';
+  ownTestPush.sourceDeviceId = 'harmony-dev-1';
+  assert.strictEqual(shouldAcceptCloudNotification(ownTestPush, 'harmony-dev-1'), true);
+
+  const sharedHomework = new CloudNotificationItem();
+  sharedHomework.seq = 403;
+  sharedHomework.id = 'hw-shared-1';
+  sharedHomework.kind = 'homework';
+  sharedHomework.sourceDeviceId = 'win-pc-1';
+  assert.strictEqual(shouldAcceptCloudNotification(sharedHomework, 'harmony-dev-1'), true);
+
+  const isolatedInbox = new CloudNotificationInboxState();
+  const isolatedAccepted = collectUnseenNotifications(
+    isolatedInbox,
+    [foreignTestPush, foreignSessionExpired, ownTestPush, sharedHomework],
+    403,
+    'harmony-dev-1'
+  );
+  assert.strictEqual(isolatedAccepted.length, 2);
+  assert.deepStrictEqual(isolatedAccepted.map((x) => x.id), ['test-push:456', 'hw-shared-1']);
+  assert.strictEqual(isolatedInbox.lastSeq, 403);
+  assert.deepStrictEqual(isolatedInbox.shownIds, ['test-push:456', 'hw-shared-1']);
+
   // 9. parseSseBuffer for profile_update, profile_updated, notification, push_token_invalid
   const sseEvents = [];
   const sseRaw = [
@@ -437,6 +490,7 @@ const {
   assert.strictEqual(sseEvents[2].p.notifications[0].seq, 401);
   assert.strictEqual(sseEvents[2].p.notifications[0].id, 'sse-n1');
   assert.strictEqual(sseEvents[2].p.notifications[0].title, '作业即将截止');
+  assert.strictEqual(sseEvents[2].p.notifications[0].sourceDeviceId, 'server');
   assert.strictEqual(sseEvents[3].name, 'push_token_invalid');
   assert.strictEqual(sseEvents[3].p.deviceId, 'harmony-dev-1');
   assert.strictEqual(sseEvents[3].p.reason, '80300007');
@@ -475,7 +529,8 @@ const {
   for (const prop of [
     'cloudAccountUserId', 'cloudAvatarPath', 'cloudAvatarEtag', 'cloudPushCategory', 'cloudPushProfile',
     'pushEnabled', 'pushCategory', 'pushProfile', 'enableSseNotifications',
-    'registrationTicket', 'pairCode', 'dataBase64', 'latestSeq', 'shownIds', 'lastSeq'
+    'registrationTicket', 'pairCode', 'dataBase64', 'latestSeq', 'shownIds', 'lastSeq',
+    'channels', 'cloudPushExternalChannelType', 'cloudPushExternalChannelUrl', 'cloudPushExternalChannelToken'
   ]) {
     assert.ok(new RegExp(`^${prop}$`, 'm').test(obfRules), `obfuscation-rules.txt missing ${prop}`);
   }

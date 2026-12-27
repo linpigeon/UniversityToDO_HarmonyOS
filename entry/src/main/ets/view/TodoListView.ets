@@ -7,6 +7,14 @@ import { WaterBill } from '../model/Utility';
 import { WaterService } from '../service/WaterService';
 import { formatDateTime, remainingText } from '../common/DateUtils';
 import {
+  ANNOUNCEMENT_CATEGORY_OPTIONS,
+  ANNOUNCEMENT_KEY_ALL,
+  AnnouncementCategoryOption,
+  announcementCategoryToKey,
+  classifyAnnouncement,
+  normalizeAnnouncementCategoryKey
+} from '../service/AnnouncementClassifier';
+import {
   TodoColors,
   TodoRadius,
   accentFill,
@@ -40,6 +48,16 @@ interface SourceFilterOption {
   label: string;
 }
 
+class FilterOptionItem implements SourceFilterOption {
+  key: string;
+  label: string;
+
+  constructor(key: string, label: string) {
+    this.key = key;
+    this.label = label;
+  }
+}
+
 const SOURCE_FILTERS: SourceFilterOption[] = [
   { key: 'all', label: '全部' },
   { key: 'urgent', label: '紧急' },
@@ -47,6 +65,24 @@ const SOURCE_FILTERS: SourceFilterOption[] = [
   { key: 'chaoxing', label: '学习通' },
   { key: 'pigai', label: '批改网' },
   { key: 'manual', label: '自建' }
+];
+
+const PLATFORM_YKT_TABS: SourceFilterOption[] = [
+  new FilterOptionItem('homework', '作业'),
+  new FilterOptionItem('announcement', '公告'),
+  new FilterOptionItem('ppt', '课堂课件')
+];
+
+const PLATFORM_CHAOXING_TABS: SourceFilterOption[] = [
+  new FilterOptionItem('homework', '作业'),
+  new FilterOptionItem('exam', '考试'),
+  new FilterOptionItem('course', '网课'),
+  new FilterOptionItem('announcement', '公告')
+];
+
+const PLATFORM_PIGAI_TABS: SourceFilterOption[] = [
+  new FilterOptionItem('pending', '待完成'),
+  new FilterOptionItem('completed', '已完成')
 ];
 
 @Component
@@ -58,9 +94,52 @@ export struct TodoListView {
   onSuppressDrawerGesture: () => void = () => {};
   @State private searchExpanded: boolean = false;
   @State private sourceFilter: string = 'all';
+  @State private announcementCategoryFilter: string = ANNOUNCEMENT_KEY_ALL;
   @State private starredOnly: boolean = false;
   @State private refreshing: boolean = false;
   @State private cloudSyncPopupVisible: boolean = false;
+
+  private isPlatformPage(): boolean {
+    return this.store.selectedNav === 'platform_ykt' ||
+      this.store.selectedNav === 'platform_chaoxing' ||
+      this.store.selectedNav === 'platform_pigai';
+  }
+
+  private isAnnouncementMode(): boolean {
+    return this.store.selectedNav === 'announcement' ||
+      (this.store.selectedNav === 'platform_ykt' && this.store.platformYktTab === 'announcement') ||
+      (this.store.selectedNav === 'platform_chaoxing' && this.store.platformChaoxingTab === 'announcement');
+  }
+
+  private isChaoxingCourseSubTab(): boolean {
+    return this.store.selectedNav === 'platform_chaoxing' && this.store.platformChaoxingTab === 'course';
+  }
+
+  private currentPlatformTab(): string {
+    if (this.store.selectedNav === 'platform_ykt') {
+      return this.store.platformYktTab;
+    }
+    if (this.store.selectedNav === 'platform_chaoxing') {
+      return this.store.platformChaoxingTab;
+    }
+    if (this.store.selectedNav === 'platform_pigai') {
+      return this.store.platformPigaiTab;
+    }
+    return '';
+  }
+
+  private platformTabOptions(): SourceFilterOption[] {
+    if (this.store.selectedNav === 'platform_ykt') {
+      return PLATFORM_YKT_TABS;
+    }
+    if (this.store.selectedNav === 'platform_chaoxing') {
+      return PLATFORM_CHAOXING_TABS;
+    }
+    if (this.store.selectedNav === 'platform_pigai') {
+      return PLATFORM_PIGAI_TABS;
+    }
+    return [];
+  }
 
   private cloudSyncIconColor(): string {
     switch (this.store.cloudSyncStateTone) {
@@ -89,32 +168,84 @@ export struct TodoListView {
     });
   }
 
+  private supportsSourceFilter(): boolean {
+    return (!this.isPlatformPage() && !this.isAnnouncementMode()) || this.store.isGlobalSearchMode();
+  }
+
+  private effectiveSourceFilter(): string {
+    const visible = this.visibleSourceFilters();
+    const exists = visible.some((option: SourceFilterOption): boolean => option.key === this.sourceFilter);
+    return exists ? this.sourceFilter : 'all';
+  }
+
+  private sourceFilterLabel(): string {
+    const key = this.effectiveSourceFilter();
+    const found = this.visibleSourceFilters().find((option: SourceFilterOption): boolean => option.key === key);
+    return found !== undefined ? found.label : '全部';
+  }
+
+  private isGroupButtonActive(): boolean {
+    return (this.supportsSourceFilter() && this.effectiveSourceFilter() !== 'all') ||
+      (this.store.supportsGrouping() && this.store.settings.listGroupModeIndex > 0);
+  }
+
+  private groupButtonLabel(): string {
+    const groupMode = this.store.supportsGrouping()
+      ? Math.max(0, Math.min(3, this.store.settings.listGroupModeIndex))
+      : 0;
+    const groupNames = ['不分组', '按来源', '按课程', '按优先级'];
+    if (this.supportsSourceFilter()) {
+      const sf = this.effectiveSourceFilter();
+      if (sf === 'all' && groupMode === 0) {
+        return '分组：全部';
+      }
+      if (sf !== 'all' && groupMode === 0) {
+        return `分组：${this.sourceFilterLabel()}`;
+      }
+      if (sf === 'all' && groupMode > 0) {
+        return `分组：${groupNames[groupMode]}`;
+      }
+      return `分组：${this.sourceFilterLabel()} · ${groupNames[groupMode]}`;
+    }
+    return `分组：${groupNames[groupMode]}`;
+  }
+
   private filteredTodos(): TodoItem[] {
     const base = this.store.visibleTodos();
     const now = Date.now();
-    const sourceFiltered = this.sourceFilter === 'all'
-      ? base
-      : base.filter((item: TodoItem): boolean => {
-          switch (this.sourceFilter) {
-            case 'urgent':
-              return item.kind !== TodoKind.Announcement &&
-                !this.store.isEffectivelyCompleted(item) &&
-                (item.priorityAt(now) >= TodoPriority.High || item.isOverdue(now));
-            case 'ykt':
-              return item.source() === TodoSource.Ykt;
-            case 'chaoxing':
-              return item.source() === TodoSource.Chaoxing;
-            case 'pigai':
-              return item.source() === TodoSource.Pigai;
-            case 'manual':
-              return item.source() === TodoSource.Manual;
-            default:
-              return true;
-          }
-        });
+    let result = base;
+    const sf = this.effectiveSourceFilter();
+    if (this.supportsSourceFilter() && sf !== 'all') {
+      result = base.filter((item: TodoItem): boolean => {
+        switch (sf) {
+          case 'urgent':
+            return item.kind !== TodoKind.Announcement &&
+              !this.store.isEffectivelyCompleted(item) &&
+              (item.priorityAt(now) >= TodoPriority.High || item.isOverdue(now));
+          case 'ykt':
+            return item.source() === TodoSource.Ykt;
+          case 'chaoxing':
+            return item.source() === TodoSource.Chaoxing;
+          case 'pigai':
+            return item.source() === TodoSource.Pigai;
+          case 'manual':
+            return item.source() === TodoSource.Manual;
+          default:
+            return true;
+        }
+      });
+    }
+    if (this.isAnnouncementMode() && !this.store.isGlobalSearchMode()) {
+      const normalizedCat = normalizeAnnouncementCategoryKey(this.announcementCategoryFilter);
+      if (normalizedCat !== ANNOUNCEMENT_KEY_ALL) {
+        result = result.filter((item: TodoItem): boolean =>
+          item.kind !== TodoKind.Announcement ||
+          announcementCategoryToKey(classifyAnnouncement(item)) === normalizedCat);
+      }
+    }
     return this.starredOnly
-      ? sourceFiltered.filter((item: TodoItem): boolean => this.store.isStarred(item))
-      : sourceFiltered;
+      ? result.filter((item: TodoItem): boolean => this.store.isStarred(item))
+      : result;
   }
 
   private filteredGroupCount(label: string, items: TodoItem[]): number {
@@ -126,7 +257,7 @@ export struct TodoListView {
     const label = this.store.groupLabel(item);
     const count = showHeader > 0 ? this.filteredGroupCount(label, items) : 0;
     const due = item.effectiveDueAt();
-    return `${this.sourceFilter}|${this.starredOnly ? 1 : 0}|${index}|${showHeader}|${item.id}|${item.title}|` +
+    return `${this.effectiveSourceFilter()}|${this.announcementCategoryFilter}|${this.starredOnly ? 1 : 0}|${index}|${showHeader}|${item.id}|${item.title}|` +
       `${due === null ? 'n' : due}|${item.priority}|${item.subject}|${item.courseName}|${item.status}|` +
       `${item.done === null ? 'n' : item.done}|${item.total === null ? 'n' : item.total}|` +
       `${this.store.isDone(item) ? 1 : 0}|${this.store.isStarred(item) ? 1 : 0}|${this.store.isGlobalSearchMode() ? 1 : 0}|` +
@@ -204,9 +335,34 @@ export struct TodoListView {
     return this.store.waterCache.latestBills.reduce((sum: number, bill: WaterBill): number => sum + bill.fee, 0);
   }
 
-  private cycleGroupMode(): void {
-    const next = (this.store.settings.listGroupModeIndex + 1) % 4;
-    this.store.setListGroupMode(next);
+  @Builder
+  groupAndFilterMenu() {
+    Menu() {
+      if (this.supportsSourceFilter()) {
+        MenuItemGroup({ header: '按分类筛选' }) {
+          ForEach(this.visibleSourceFilters(), (option: SourceFilterOption) => {
+            MenuItem({ content: option.label })
+              .selectIcon(true)
+              .selected(this.effectiveSourceFilter() === option.key)
+              .onClick(() => {
+                this.sourceFilter = option.key;
+              })
+          }, (option: SourceFilterOption) => `sf-${option.key}`)
+        }
+      }
+      if (this.store.supportsGrouping()) {
+        MenuItemGroup({ header: '列表分组方式' }) {
+          ForEach(['不分组', '按来源', '按课程', '按优先级'], (label: string, idx: number) => {
+            MenuItem({ content: label })
+              .selectIcon(true)
+              .selected(this.store.settings.listGroupModeIndex === idx)
+              .onClick(() => {
+                this.store.setListGroupMode(idx);
+              })
+          }, (label: string, idx: number) => `gm-${idx}-${label}`)
+        }
+      }
+    }
   }
 
   private toggleSortMode(): void {
@@ -661,57 +817,132 @@ export struct TodoListView {
   @Builder
   filterAndControlStrip() {
     Column({ space: 8 }) {
-      // 横向来源筛选胶囊（活跃态纯实色不叠毛玻璃）
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(this.visibleSourceFilters(), (option: SourceFilterOption) => {
-            Button({ type: ButtonType.Capsule }) {
-              Text(option.label)
-                .fontSize(12.5)
-                .fontWeight(this.sourceFilter === option.key ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(this.sourceFilter === option.key
-                  ? Color.White
-                  : textSecondary(this.store.isDark()))
-            }
-            .height(32)
-            .padding({ left: 14, right: 14 })
-            .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-            .borderColor(this.sourceFilter === option.key
-              ? '#4DFFFFFF'
-              : glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundColor(this.sourceFilter === option.key
-              ? accentPrimary(this.store.isDark())
-              : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundBlurStyle(this.sourceFilter === option.key
-              ? BlurStyle.NONE
-              : cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-            .systemMaterial(this.sourceFilter === option.key
-              ? undefined
-              : cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
-            .onClick(() => {
-              this.sourceFilter = option.key;
-            })
-          }, (option: SourceFilterOption) => option.key)
+      if (this.isPlatformPage() && !this.store.isGlobalSearchMode()) {
+        // 三平台专页全宽等分毛玻璃分段轨道条
+        Column() {
+          Row({ space: 4 }) {
+            ForEach(this.platformTabOptions(), (option: SourceFilterOption) => {
+              Button({ type: ButtonType.Capsule }) {
+                Text(option.label)
+                  .fontSize(13)
+                  .fontWeight(this.currentPlatformTab() === option.key ? FontWeight.Bold : FontWeight.Normal)
+                  .fontColor(this.currentPlatformTab() === option.key
+                    ? Color.White
+                    : textSecondary(this.store.isDark()))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .layoutWeight(1)
+              .height(34)
+              .padding({ left: 6, right: 6 })
+              .backgroundColor(this.currentPlatformTab() === option.key
+                ? accentFill(this.store.isDark())
+                : Color.Transparent)
+              .onClick(() => {
+                this.store.setPlatformTab(this.store.selectedNav, option.key);
+              })
+            }, (option: SourceFilterOption) => `${this.store.selectedNav}-${option.key}`)
+          }
+          .width('100%')
+          .height(42)
+          .padding(4)
+          .borderRadius(21)
+          .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
+          .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+          .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0.5)
+          .borderColor(this.store.useImmersiveGlass()
+            ? glassHighlightColor(this.store.isDark(), true)
+            : borderHairline(this.store.isDark()))
+          .shadow({
+            radius: 8,
+            color: this.store.isDark() ? '#1A000000' : '#0B000000',
+            offsetY: 2
+          })
         }
+        .width('100%')
         .padding({ left: 12, right: 12 })
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .onTouch((event: TouchEvent) => {
-        if (event.type === TouchType.Down || event.type === TouchType.Move) {
-          this.onSuppressDrawerGesture();
+
+      if (this.isAnnouncementMode() && !this.store.isGlobalSearchMode()) {
+        // 5 类公告语义分类筛选胶囊
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(ANNOUNCEMENT_CATEGORY_OPTIONS, (option: AnnouncementCategoryOption) => {
+              Button({ type: ButtonType.Capsule }) {
+                Text(option.label)
+                  .fontSize(12.5)
+                  .fontWeight(this.announcementCategoryFilter === option.key ? FontWeight.Medium : FontWeight.Normal)
+                  .fontColor(this.announcementCategoryFilter === option.key
+                    ? Color.White
+                    : textSecondary(this.store.isDark()))
+              }
+              .height(32)
+              .padding({ left: 14, right: 14 })
+              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+              .borderColor(this.announcementCategoryFilter === option.key
+                ? '#4DFFFFFF'
+                : glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundColor(this.announcementCategoryFilter === option.key
+                ? accentPrimary(this.store.isDark())
+                : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundBlurStyle(this.announcementCategoryFilter === option.key
+                ? BlurStyle.NONE
+                : cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+              .systemMaterial(this.announcementCategoryFilter === option.key
+                ? undefined
+                : cardMaterial(this.store.isDark(), this.store.useImmersiveGlass()))
+              .onClick(() => {
+                this.announcementCategoryFilter = option.key;
+              })
+            }, (option: AnnouncementCategoryOption) => option.key)
+          }
+          .padding({ left: 12, right: 12 })
         }
-      })
+        .align(Alignment.Start)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down || event.type === TouchType.Move) {
+            this.onSuppressDrawerGesture();
+          }
+        })
+      }
 
       // 简洁分组/排序/仅看标星/隐藏已完成控制胶囊条
-      Scroll() {
-        Row({ space: 8 }) {
-          if (this.store.supportsGrouping()) {
+      if (!this.isChaoxingCourseSubTab() || this.store.isGlobalSearchMode()) {
+        Scroll() {
+          Row({ space: 8 }) {
+            if (this.supportsSourceFilter() || this.store.supportsGrouping()) {
+              Button({ type: ButtonType.Capsule }) {
+                Row({ space: 4 }) {
+                  Text(this.groupButtonLabel())
+                    .fontSize(11.5)
+                    .fontColor(this.isGroupButtonActive()
+                      ? (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
+                      : textSecondary(this.store.isDark()))
+                  SymbolGlyph($r('sys.symbol.chevron_down'))
+                    .fontSize(11)
+                    .fontColor([this.isGroupButtonActive()
+                      ? (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
+                      : textSecondary(this.store.isDark())])
+                }
+              }
+              .height(28)
+              .padding({ left: 11, right: 11 })
+              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundColor(this.isGroupButtonActive()
+                ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
+                : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+              .bindMenu(this.groupAndFilterMenu())
+            }
+
             Button({ type: ButtonType.Capsule }) {
-              Text(`分组：${['不分组', '按来源', '按课程', '按优先级'][Math.max(0, Math.min(3, this.store.settings.listGroupModeIndex))]}`)
+              Text(`排序：${this.store.settings.listSortModeIndex === 1 ? '按优先级' : '按时间'}`)
                 .fontSize(11.5)
-                .fontColor(this.store.settings.listGroupModeIndex > 0
+                .fontColor(this.store.settings.listSortModeIndex === 1
                   ? (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
                   : textSecondary(this.store.isDark()))
             }
@@ -719,104 +950,89 @@ export struct TodoListView {
             .padding({ left: 11, right: 11 })
             .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
             .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundColor(this.store.settings.listGroupModeIndex > 0
+            .backgroundColor(this.store.settings.listSortModeIndex === 1
               ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
               : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
             .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-            .onClick(() => this.cycleGroupMode())
-          }
+            .onClick(() => this.toggleSortMode())
 
-          Button({ type: ButtonType.Capsule }) {
-            Text(`排序：${this.store.settings.listSortModeIndex === 1 ? '按优先级' : '按时间'}`)
-              .fontSize(11.5)
-              .fontColor(this.store.settings.listSortModeIndex === 1
-                ? (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft)
-                : textSecondary(this.store.isDark()))
-          }
-          .height(28)
-          .padding({ left: 11, right: 11 })
-          .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-          .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundColor(this.store.settings.listSortModeIndex === 1
-            ? softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass())
-            : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-          .onClick(() => this.toggleSortMode())
-
-          Button({ type: ButtonType.Capsule }) {
-            Text('★ 仅看标星')
-              .fontSize(11.5)
-              .fontWeight(this.starredOnly ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.starredOnly
-                ? starColor(this.store.isDark())
-                : textSecondary(this.store.isDark()))
-          }
-          .height(28)
-          .padding({ left: 11, right: 11 })
-          .borderWidth(this.starredOnly || this.store.useImmersiveGlass() ? 0.75 : 0)
-          .borderColor(this.starredOnly
-            ? (this.store.isDark() ? TodoColors.warningBorderDark : TodoColors.warningBorder)
-            : glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundColor(this.starredOnly
-            ? (this.store.isDark() ? TodoColors.warningBackgroundDark : TodoColors.warningBackground)
-            : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
-          .backgroundBlurStyle(
-            this.starredOnly ? BlurStyle.NONE : cardBlur(this.store.useImmersiveGlass()),
-            glassBlurOptions(this.store.isDark())
-          )
-          .onClick(() => {
-            this.starredOnly = !this.starredOnly;
-          })
-
-          if (!this.store.isGlobalSearchMode() &&
-            this.store.selectedNav !== 'completed' && this.store.selectedNav !== 'announcement') {
             Button({ type: ButtonType.Capsule }) {
-              Text(this.store.settings.hideLocallyDone ? '隐藏已完成' : '显示已完成')
+              Text('★ 仅看标星')
                 .fontSize(11.5)
-                .fontColor(this.store.settings.hideLocallyDone
-                  ? textSecondary(this.store.isDark())
-                  : (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft))
+                .fontWeight(this.starredOnly ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.starredOnly
+                  ? starColor(this.store.isDark())
+                  : textSecondary(this.store.isDark()))
             }
             .height(28)
             .padding({ left: 11, right: 11 })
-            .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundColor(this.store.settings.hideLocallyDone
-              ? controlBg(this.store.isDark(), this.store.useImmersiveGlass())
-              : softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
-            .onClick(() => this.toggleHideCompleted())
-          }
-
-          if (this.store.selectedNav === 'announcement' && this.store.unreadAnnouncementCount() > 0) {
-            Button({ type: ButtonType.Capsule }) {
-              Text('全部已读')
-                .fontSize(11.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(accentPrimary(this.store.isDark()))
-            }
-            .height(28)
-            .padding({ left: 11, right: 11 })
-            .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundColor(softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
-            .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+            .borderWidth(this.starredOnly || this.store.useImmersiveGlass() ? 0.75 : 0)
+            .borderColor(this.starredOnly
+              ? (this.store.isDark() ? TodoColors.warningBorderDark : TodoColors.warningBorder)
+              : glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+            .backgroundColor(this.starredOnly
+              ? (this.store.isDark() ? TodoColors.warningBackgroundDark : TodoColors.warningBackground)
+              : controlBg(this.store.isDark(), this.store.useImmersiveGlass()))
+            .backgroundBlurStyle(
+              this.starredOnly ? BlurStyle.NONE : cardBlur(this.store.useImmersiveGlass()),
+              glassBlurOptions(this.store.isDark())
+            )
             .onClick(() => {
-              this.store.markAllRead();
-              this.store.showToast('已全部标为已读');
+              this.starredOnly = !this.starredOnly;
             })
+
+            if (!this.store.isGlobalSearchMode() &&
+              this.store.selectedNav !== 'completed' && !this.isAnnouncementMode() &&
+              this.store.selectedNav !== 'platform_pigai') {
+              Button({ type: ButtonType.Capsule }) {
+                Text(this.store.settings.hideLocallyDone ? '隐藏已完成' : '显示已完成')
+                  .fontSize(11.5)
+                  .fontColor(this.store.settings.hideLocallyDone
+                    ? textSecondary(this.store.isDark())
+                    : (this.store.isDark() ? TodoColors.onAccentSoftDark : TodoColors.onAccentSoft))
+              }
+              .height(28)
+              .padding({ left: 11, right: 11 })
+              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundColor(this.store.settings.hideLocallyDone
+                ? controlBg(this.store.isDark(), this.store.useImmersiveGlass())
+                : softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+              .onClick(() => this.toggleHideCompleted())
+            }
+
+            if (this.isAnnouncementMode() && this.store.unreadAnnouncementCount() > 0) {
+              Button({ type: ButtonType.Capsule }) {
+                Text('全部已读')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(accentPrimary(this.store.isDark()))
+              }
+              .height(28)
+              .padding({ left: 11, right: 11 })
+              .borderWidth(this.store.useImmersiveGlass() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundColor(softAccentGlassBg(this.store.isDark(), this.store.useImmersiveGlass()))
+              .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+              .onClick(() => {
+                this.store.markAllRead();
+                this.store.showToast('已全部标为已读');
+              })
+            }
           }
+          .padding({ left: 12, right: 12 })
         }
-        .padding({ left: 12, right: 12 })
+        .align(Alignment.Start)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down || event.type === TouchType.Move) {
+            this.onSuppressDrawerGesture();
+          }
+        })
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-      .onTouch((event: TouchEvent) => {
-        if (event.type === TouchType.Down || event.type === TouchType.Move) {
-          this.onSuppressDrawerGesture();
-        }
-      })
     }
     .width('100%')
     .padding({ top: 2, bottom: 4 })
@@ -885,7 +1101,9 @@ export struct TodoListView {
           .fontColor([accentPrimary(this.store.isDark())])
       }
 
-      Text(this.sourceFilter !== 'all' || this.starredOnly
+      Text((this.supportsSourceFilter() && this.effectiveSourceFilter() !== 'all') ||
+        (this.isAnnouncementMode() && this.announcementCategoryFilter !== ANNOUNCEMENT_KEY_ALL) ||
+        this.starredOnly
         ? '当前筛选条件下没有事项'
         : this.store.todoEmptyMessage())
         .fontSize(14)
@@ -894,7 +1112,10 @@ export struct TodoListView {
         .lineHeight(22)
 
       Row({ space: 10 }) {
-        if (this.sourceFilter !== 'all' || this.starredOnly || this.store.isGlobalSearchMode()) {
+        if ((this.supportsSourceFilter() && this.effectiveSourceFilter() !== 'all') ||
+          (this.isAnnouncementMode() && this.announcementCategoryFilter !== ANNOUNCEMENT_KEY_ALL) ||
+          this.starredOnly ||
+          this.store.isGlobalSearchMode()) {
           Button('重置筛选', { type: ButtonType.Capsule })
             .height(38)
             .padding({ left: 18, right: 18 })
@@ -904,6 +1125,7 @@ export struct TodoListView {
             .backgroundColor(accentFill(this.store.isDark()))
             .onClick(() => {
               this.sourceFilter = 'all';
+              this.announcementCategoryFilter = ANNOUNCEMENT_KEY_ALL;
               this.starredOnly = false;
               this.store.exitGlobalSearch(true);
               this.searchExpanded = false;
@@ -1189,7 +1411,8 @@ export struct TodoListView {
               }
             }
 
-            if (this.store.selectedNav === 'course' && !this.store.isGlobalSearchMode()) {
+            if ((this.store.selectedNav === 'course' || this.isChaoxingCourseSubTab()) &&
+              !this.store.isGlobalSearchMode()) {
               if (this.store.courses.length === 0) {
                 ListItem() {
                   this.courseEmptyState()
@@ -1260,8 +1483,9 @@ export struct TodoListView {
       .width('100%')
       .height('100%')
 
-      // 右下角单手可达实心圆形 FAB（不叠毛玻璃）
-      if (this.store.selectedNav !== 'timetable' && !this.store.isGlobalSearchMode() &&
+      // 右下角单手可达实心圆形 FAB（收敛至我的一天 / 计划内）
+      if ((this.store.selectedNav === 'myday' || this.store.selectedNav === 'planned') &&
+        !this.store.isGlobalSearchMode() &&
         (!this.showMenu || (!this.store.selectedItem && !this.store.selectedCourse))) {
         Button({ type: ButtonType.Circle }) {
           SymbolGlyph($r('sys.symbol.plus'))

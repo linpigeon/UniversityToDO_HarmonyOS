@@ -19,6 +19,7 @@ import {
   accentFill,
   accentPrimary,
   accentSoftBg,
+  borderHairline,
   overduePrimary,
   textPrimary,
   textSecondary,
@@ -48,6 +49,8 @@ const CAPTURE_SCRIPT: string =
 @Component
 export struct JwImportView {
   @ObjectLink store: AppStore;
+  @Prop safeTop: number = 0;
+  @Prop safeBottom: number = 0;
   onClose: () => void = () => {};
   private controller: webview.WebviewController = new webview.WebviewController();
   private disposed: boolean = false;
@@ -67,6 +70,7 @@ export struct JwImportView {
   @State private schoolSearchQuery: string = '';
   @State private schoolCategoryFilter: string = '';
   @State private schoolResults: SchoolIndexEntry[] = [];
+  @State private schoolTotalMatches: number = 0;
   @State private credentialBusy: boolean = false;
   @State private accountInput: string = '';
   @State private passwordInput: string = '';
@@ -114,7 +118,36 @@ export struct JwImportView {
   }
 
   private refreshSchoolSearch(): void {
-    this.schoolResults = searchSchools(this.schoolIndex, this.schoolSearchQuery, this.schoolCategoryFilter).slice(0, 80);
+    const all = searchSchools(this.schoolIndex, this.schoolSearchQuery, this.schoolCategoryFilter);
+    let ordered = all;
+    if (this.schoolCategoryFilter !== 'general' && this.schoolSearchQuery.trim().length === 0) {
+      const withUrl: SchoolIndexEntry[] = [];
+      const withoutUrl: SchoolIndexEntry[] = [];
+      for (const entry of all) {
+        if (entry.adapters.some((adapter: SchoolAdapterEntry) => adapter.hasImportUrl())) {
+          withUrl.push(entry);
+        } else {
+          withoutUrl.push(entry);
+        }
+      }
+      ordered = withUrl.concat(withoutUrl);
+    }
+    this.schoolTotalMatches = ordered.length;
+    this.schoolResults = ordered.slice(0, 80);
+  }
+
+  private canCapture(): boolean {
+    return !this.busy && this.activeJwUrl.length > 0 && this.ready;
+  }
+
+  private captureButtonLabel(): string {
+    if (this.busy) {
+      return '抓取中…';
+    }
+    if (this.activeJwUrl.length === 0) {
+      return '请先选择学校';
+    }
+    return '抓取课表';
   }
 
   private applyJwUrl(rawUrl: string): void {
@@ -469,7 +502,10 @@ export struct JwImportView {
           .backgroundColor(this.schoolPickerOpen
             ? accentFill(this.dark())
             : softAccentGlassBg(this.dark(), this.immersive()))
-          .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .backgroundBlurStyle(
+            this.schoolPickerOpen ? BlurStyle.NONE : cardBlur(this.immersive()),
+            glassBlurOptions(this.dark())
+          )
           .padding({ left: 12, right: 12 })
           .onClick(() => {
             this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
@@ -499,142 +535,9 @@ export struct JwImportView {
           })
       }
       .width('100%')
-      .padding({ left: 10, right: 14, top: 10, bottom: 8 })
+      .padding({ left: 10, right: 14, top: 10 + this.safeTop, bottom: 8 })
       .backgroundColor(cardBg(this.dark(), this.immersive()))
       .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-
-      if (this.schoolPickerOpen) {
-        Column({ space: 8 }) {
-          Row({ space: 8 }) {
-            TextInput({ text: this.urlInput, placeholder: '输入或粘贴教务 URL (http:// 或 https://)' })
-              .layoutWeight(1)
-              .height(38)
-              .fontSize(12)
-              .fontColor(this.textColor())
-              .placeholderColor(textSecondary(this.dark()))
-              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-              .borderRadius(14)
-              .onChange((value: string) => this.urlInput = value)
-            Button('前往', { type: ButtonType.Capsule })
-              .height(38)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
-              .backgroundColor(accentFill(this.dark()))
-              .padding({ left: 14, right: 14 })
-              .onClick(() => this.applyJwUrl(this.urlInput))
-          }
-          .width('100%')
-
-          TextInput({ text: this.schoolSearchQuery, placeholder: `搜索全国 ${this.schoolIndex.schools.length} 所高校 / 教务…` })
-            .width('100%')
-            .height(38)
-            .fontSize(12)
-            .fontColor(this.textColor())
-            .placeholderColor(textSecondary(this.dark()))
-            .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-            .borderRadius(14)
-            .onChange((value: string) => {
-              this.schoolSearchQuery = value;
-              this.refreshSchoolSearch();
-            })
-
-          Row({ space: 6 }) {
-            this.categoryChip('全部', '')
-            this.categoryChip('本/专科', 'undergrad')
-            this.categoryChip('研究生', 'postgrad')
-            this.categoryChip('通用', 'general')
-          }
-          .width('100%')
-
-          List({ space: 6 }) {
-            ForEach(this.schoolResults, (school: SchoolIndexEntry) => {
-              ListItem() {
-                Column({ space: 6 }) {
-                  Row({ space: 8 }) {
-                    Text(school.initialBadge())
-                      .width(24)
-                      .height(24)
-                      .borderRadius(12)
-                      .fontSize(11)
-                      .fontWeight(FontWeight.Bold)
-                      .fontColor(accentPrimary(this.dark()))
-                      .textAlign(TextAlign.Center)
-                      .backgroundColor(accentSoftBg(this.dark()))
-                    Text(school.name)
-                      .fontSize(13)
-                      .fontWeight(FontWeight.Medium)
-                      .fontColor(this.textColor())
-                      .layoutWeight(1)
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  }
-                  .width('100%')
-
-                  ForEach(school.adapters, (adapter: SchoolAdapterEntry) => {
-                    Row({ space: 6 }) {
-                      Column({ space: 2 }) {
-                        Row({ space: 6 }) {
-                          Text(adapter.adapterName)
-                            .fontSize(11.5)
-                            .fontColor(textSecondary(this.dark()))
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                            .flexShrink(1)
-                          Text(adapter.sourceBadge())
-                            .fontSize(10)
-                            .fontColor(accentPrimary(this.dark()))
-                            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                            .borderRadius(999)
-                            .backgroundColor(accentSoftBg(this.dark()))
-                        }
-                        .width('100%')
-                        if (adapter.hasImportUrl()) {
-                          Text(adapter.importUrl)
-                            .fontSize(10)
-                            .fontColor(textTertiary(this.dark()))
-                            .maxLines(1)
-                            .textOverflow({ overflow: TextOverflow.Ellipsis })
-                        }
-                      }
-                      .layoutWeight(1)
-                      .alignItems(HorizontalAlign.Start)
-
-                      Button(adapter.hasImportUrl() ? '使用' : '无网址', { type: ButtonType.Capsule })
-                        .height(28)
-                        .fontSize(11)
-                        .fontWeight(FontWeight.Medium)
-                        .fontColor(adapter.hasImportUrl() ? Color.White : textTertiary(this.dark()))
-                        .backgroundColor(adapter.hasImportUrl()
-                          ? accentFill(this.dark())
-                          : subSurfaceBg(this.dark(), this.immersive()))
-                        .padding({ left: 10, right: 10 })
-                        .enabled(adapter.hasImportUrl())
-                        .onClick(() => this.applyJwUrl(adapter.importUrl))
-                    }
-                    .width('100%')
-                    .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-                    .borderRadius(10)
-                    .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-                  }, (adapter: SchoolAdapterEntry) => `${school.id}-${adapter.adapterId}-${adapter.importUrl}`)
-                }
-                .width('100%')
-                .padding(10)
-                .borderRadius(14)
-                .backgroundColor(cardBg(this.dark(), this.immersive()))
-              }
-            }, (school: SchoolIndexEntry) => `${school.id}-${school.name}`)
-          }
-          .width('100%')
-          .height(260)
-          .scrollBar(BarState.Auto)
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 8, bottom: 10 })
-        .backgroundColor(sheetBg(this.dark(), this.immersive()))
-        .backgroundBlurStyle(sheetBlur(this.immersive()), glassBlurOptions(this.dark()))
-        .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
-      }
 
       if (this.credentialOpen) {
         Column() {
@@ -724,110 +627,339 @@ export struct JwImportView {
         .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
       }
 
-      Stack({ alignContent: Alignment.BottomEnd }) {
-        Web({ src: this.activeJwUrl.length > 0 ? this.activeJwUrl : 'about:blank', controller: this.controller })
-          .width('100%')
-          .height('100%')
-          .javaScriptAccess(true)
-          .domStorageAccess(true)
-          .fileAccess(false)
-          .geolocationAccess(false)
-          .onLoadIntercept((event) => {
-            const raw = (event?.data?.getRequestUrl() ?? '').trim().toLowerCase();
-            const allowHttp = this.activeJwUrl.toLowerCase().startsWith('http://');
-            const allowed = raw.startsWith('https://') || raw === 'about:blank' ||
-              (allowHttp && raw.startsWith('http://')) ||
-              raw === 'http://i.chaoxing.com' || raw.startsWith('http://i.chaoxing.com/');
-            return !allowed;
-          })
-          .onSslErrorEvent((event) => {
-            event.handler.handleCancel();
-            this.message = '页面安全证书校验失败，已阻止加载';
-            this.messageError = true;
-          })
-          .onPageBegin(() => {
-            this.loading = true;
-            this.ready = false;
-            if (!this.importing) {
-              this.busy = false;
-            }
-          })
-          .onPageEnd(() => {
-            if (this.disposed) return;
-            this.loading = false;
-            this.ready = true;
-            if (!this.importing) {
-              this.busy = false;
-            }
-            captureAccountIdentity(this.controller, this.store, 'jw');
-          })
-
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 5 }) {
-            if (this.feedbackBusy) {
-              LoadingProgress()
-                .width(12)
-                .height(12)
-                .color('#1F2329')
-            } else {
-              SymbolGlyph($r('sys.symbol.paperplane'))
-                .fontSize(12)
-                .fontColor(['#1F2329'])
-            }
-            Text(this.feedbackBusy ? '发送中…' : '一键申请反馈')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#1F2329')
-          }
-          .padding({ left: 12, right: 12 })
-        }
-        .height(34)
-        .backgroundColor(Color.White)
-        .shadow({ radius: 12, color: 'rgba(15, 23, 42, 0.16)', offsetX: 0, offsetY: 3 })
-        .margin({ right: 14, bottom: 14 })
-        .enabled(!this.feedbackBusy && !this.busy)
-        .onClick(() => this.sendAdaptFeedback())
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
-
-      Column({ space: 8 }) {
-        if (this.message.length > 0) {
-          Text(this.message)
-            .fontSize(11)
-            .fontColor(this.messageError ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+      Stack() {
+        Stack({ alignContent: Alignment.BottomEnd }) {
+          Web({ src: this.activeJwUrl.length > 0 ? this.activeJwUrl : 'about:blank', controller: this.controller })
             .width('100%')
-            .lineHeight(17)
-            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
-            .borderWidth(this.immersive() ? 0.75 : 0)
-            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-            .borderRadius(12)
-            .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
-            .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
-        }
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
-              .fontSize(14)
-              .fontColor([this.busy ? textSecondary(this.dark()) : Color.White])
-            Text(this.busy ? '抓取中…' : '抓取课表')
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.busy ? textSecondary(this.dark()) : Color.White)
+            .height('100%')
+            .javaScriptAccess(true)
+            .domStorageAccess(true)
+            .fileAccess(false)
+            .geolocationAccess(false)
+            .onLoadIntercept((event) => {
+              const raw = (event?.data?.getRequestUrl() ?? '').trim().toLowerCase();
+              const allowHttp = this.activeJwUrl.toLowerCase().startsWith('http://');
+              const allowed = raw.startsWith('https://') || raw === 'about:blank' ||
+                (allowHttp && raw.startsWith('http://')) ||
+                raw === 'http://i.chaoxing.com' || raw.startsWith('http://i.chaoxing.com/');
+              return !allowed;
+            })
+            .onSslErrorEvent((event) => {
+              event.handler.handleCancel();
+              this.message = '页面安全证书校验失败，已阻止加载';
+              this.messageError = true;
+            })
+            .onPageBegin(() => {
+              this.loading = true;
+              this.ready = false;
+              if (!this.importing) {
+                this.busy = false;
+              }
+            })
+            .onPageEnd(() => {
+              if (this.disposed) return;
+              this.loading = false;
+              this.ready = true;
+              if (!this.importing) {
+                this.busy = false;
+              }
+              captureAccountIdentity(this.controller, this.store, 'jw');
+            })
+
+          if (this.activeJwUrl.length === 0) {
+            Column({ space: 12 }) {
+              Stack({ alignContent: Alignment.Center }) {
+                Circle()
+                  .width(64)
+                  .height(64)
+                  .fill(accentSoftBg(this.dark()))
+                SymbolGlyph($r('sys.symbol.book_pages'))
+                  .fontSize(28)
+                  .fontColor([accentPrimary(this.dark())])
+              }
+              Text('尚未选择教务系统')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textColor())
+              Text('点击下方打开全国高校校库，或直接粘贴本校教务网址')
+                .fontSize(12)
+                .fontColor(textSecondary(this.dark()))
+                .textAlign(TextAlign.Center)
+                .lineHeight(18)
+              Button('选择学校', { type: ButtonType.Capsule })
+                .height(36)
+                .padding({ left: 18, right: 18 })
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .backgroundColor(accentFill(this.dark()))
+                .onClick(() => {
+                  this.getUIContext().animateTo({ curve: curves.springMotion(0.35, 0.85) }, () => {
+                    this.schoolPickerOpen = true;
+                    this.credentialOpen = false;
+                  });
+                })
+            }
+            .width('100%')
+            .height('100%')
+            .padding(24)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
+          }
+
+          if (!this.schoolPickerOpen && this.activeJwUrl.length > 0) {
+            Button({ type: ButtonType.Capsule }) {
+              Row({ space: 5 }) {
+                if (this.feedbackBusy) {
+                  LoadingProgress()
+                    .width(12)
+                    .height(12)
+                    .color(this.textColor())
+                } else {
+                  SymbolGlyph($r('sys.symbol.paperplane'))
+                    .fontSize(12)
+                    .fontColor([this.textColor()])
+                }
+                Text(this.feedbackBusy ? '发送中…' : '一键申请反馈')
+                  .fontSize(11.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.textColor())
+              }
+              .padding({ left: 12, right: 12 })
+            }
+            .height(34)
+            .backgroundColor(cardBg(this.dark(), false))
+            .borderWidth(0.75)
+            .borderColor(borderHairline(this.dark()))
+            .shadow({ radius: 12, color: this.dark() ? 'rgba(0, 0, 0, 0.36)' : 'rgba(15, 23, 42, 0.16)', offsetX: 0, offsetY: 3 })
+            .margin({ right: 14, bottom: 14 })
+            .enabled(!this.feedbackBusy && !this.busy)
+            .onClick(() => this.sendAdaptFeedback())
           }
         }
         .width('100%')
-        .height(42)
-        .backgroundColor(this.busy ? controlBg(this.dark(), this.immersive()) : accentFill(this.dark()))
-        .enabled(!this.busy)
-        .accessibilityText('抓取课表')
-        .onClick(() => this.capture())
+        .height('100%')
+        .backgroundColor(this.dark() ? TodoColors.surfaceDark : TodoColors.surface)
+
+        if (this.schoolPickerOpen) {
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              TextInput({ text: this.urlInput, placeholder: '输入或粘贴教务 URL (http:// 或 https://)' })
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(12)
+                .fontColor(this.textColor())
+                .placeholderColor(textSecondary(this.dark()))
+                .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+                .borderRadius(14)
+                .onChange((value: string) => this.urlInput = value)
+              Button('前往', { type: ButtonType.Capsule })
+                .height(38)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .backgroundColor(accentFill(this.dark()))
+                .padding({ left: 14, right: 14 })
+                .onClick(() => this.applyJwUrl(this.urlInput))
+            }
+            .width('100%')
+
+            TextInput({ text: this.schoolSearchQuery, placeholder: `搜索全国 ${this.schoolIndex.schools.length} 所高校 / 教务…` })
+              .width('100%')
+              .height(38)
+              .fontSize(12)
+              .fontColor(this.textColor())
+              .placeholderColor(textSecondary(this.dark()))
+              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+              .borderRadius(14)
+              .onChange((value: string) => {
+                this.schoolSearchQuery = value;
+                this.refreshSchoolSearch();
+              })
+
+            Row({ space: 6 }) {
+              this.categoryChip('全部', '')
+              this.categoryChip('本/专科', 'undergrad')
+              this.categoryChip('研究生', 'postgrad')
+              this.categoryChip('通用', 'general')
+            }
+            .width('100%')
+
+            if (this.message.length > 0) {
+              Text(this.message)
+                .fontSize(11)
+                .fontColor(this.messageError ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+                .width('100%')
+                .lineHeight(17)
+                .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                .borderWidth(this.immersive() ? 0.75 : 0)
+                .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+                .borderRadius(12)
+                .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+            }
+
+            if (this.schoolResults.length === 0) {
+              Column({ space: 8 }) {
+                Text('未找到匹配高校，可直接在上方粘贴教务网址')
+                  .fontSize(12.5)
+                  .fontColor(textSecondary(this.dark()))
+                  .textAlign(TextAlign.Center)
+                  .lineHeight(18)
+              }
+              .layoutWeight(1)
+              .width('100%')
+              .justifyContent(FlexAlign.Center)
+              .alignItems(HorizontalAlign.Center)
+              .padding(20)
+            } else {
+              List({ space: 6 }) {
+                ForEach(this.schoolResults, (school: SchoolIndexEntry) => {
+                  ListItem() {
+                    Column({ space: 6 }) {
+                      Row({ space: 8 }) {
+                        Text(school.initialBadge())
+                          .width(24)
+                          .height(24)
+                          .borderRadius(12)
+                          .fontSize(11)
+                          .fontWeight(FontWeight.Bold)
+                          .fontColor(accentPrimary(this.dark()))
+                          .textAlign(TextAlign.Center)
+                          .backgroundColor(accentSoftBg(this.dark()))
+                        Text(school.name)
+                          .fontSize(13)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.textColor())
+                          .layoutWeight(1)
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      }
+                      .width('100%')
+
+                      ForEach(school.adapters, (adapter: SchoolAdapterEntry) => {
+                        Row({ space: 6 }) {
+                          Column({ space: 2 }) {
+                            Row({ space: 6 }) {
+                              Text(adapter.adapterName)
+                                .fontSize(11.5)
+                                .fontColor(textSecondary(this.dark()))
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                                .flexShrink(1)
+                              Text(adapter.sourceBadge())
+                                .fontSize(10)
+                                .fontColor(accentPrimary(this.dark()))
+                                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                                .borderRadius(999)
+                                .backgroundColor(accentSoftBg(this.dark()))
+                            }
+                            .width('100%')
+                            if (adapter.hasImportUrl()) {
+                              Text(adapter.importUrl)
+                                .fontSize(10)
+                                .fontColor(textTertiary(this.dark()))
+                                .maxLines(1)
+                                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                            }
+                          }
+                          .layoutWeight(1)
+                          .alignItems(HorizontalAlign.Start)
+
+                          if (adapter.hasImportUrl()) {
+                            Button('使用', { type: ButtonType.Capsule })
+                              .height(28)
+                              .fontSize(11)
+                              .fontWeight(FontWeight.Medium)
+                              .fontColor(Color.White)
+                              .backgroundColor(accentFill(this.dark()))
+                              .padding({ left: 10, right: 10 })
+                              .onClick(() => this.applyJwUrl(adapter.importUrl))
+                          } else {
+                            Text('请在上方输入网址')
+                              .fontSize(10.5)
+                              .fontColor(textTertiary(this.dark()))
+                          }
+                        }
+                        .width('100%')
+                        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+                        .borderRadius(10)
+                        .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+                      }, (adapter: SchoolAdapterEntry) => `${school.id}-${adapter.adapterId}-${adapter.importUrl}`)
+                    }
+                    .width('100%')
+                    .padding(10)
+                    .borderRadius(14)
+                    .backgroundColor(cardBg(this.dark(), this.immersive()))
+                  }
+                }, (school: SchoolIndexEntry) => `${school.id}-${school.name}`)
+
+                if (this.schoolTotalMatches > this.schoolResults.length) {
+                  ListItem() {
+                    Text(`已显示前 80 所（共 ${this.schoolTotalMatches} 所），输入校名关键词可精准查找`)
+                      .fontSize(11)
+                      .fontColor(textTertiary(this.dark()))
+                      .textAlign(TextAlign.Center)
+                      .width('100%')
+                      .padding({ top: 8, bottom: 8 })
+                  }
+                }
+              }
+              .width('100%')
+              .layoutWeight(1)
+              .scrollBar(BarState.Auto)
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 12, right: 12, top: 8, bottom: 12 + this.safeBottom })
+          .backgroundColor(sheetBg(this.dark(), this.immersive()))
+          .backgroundBlurStyle(sheetBlur(this.immersive()), glassBlurOptions(this.dark()))
+          .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
+        }
       }
+      .layoutWeight(1)
       .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 16 })
-      .backgroundColor(cardBg(this.dark(), this.immersive()))
-      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+
+      if (!this.schoolPickerOpen) {
+        Column({ space: 8 }) {
+          if (this.message.length > 0) {
+            Text(this.message)
+              .fontSize(11)
+              .fontColor(this.messageError ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+              .width('100%')
+              .lineHeight(17)
+              .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+              .borderWidth(this.immersive() ? 0.75 : 0)
+              .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+              .borderRadius(12)
+              .backgroundColor(subSurfaceBg(this.dark(), this.immersive()))
+              .transition(TransitionEffect.OPACITY.animation({ curve: curves.springMotion(0.35, 0.85) }))
+          }
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 6 }) {
+              SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
+                .fontSize(14)
+                .fontColor([this.canCapture() ? Color.White : textSecondary(this.dark())])
+              Text(this.captureButtonLabel())
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.canCapture() ? Color.White : textSecondary(this.dark()))
+            }
+          }
+          .width('100%')
+          .height(42)
+          .backgroundColor(this.canCapture() ? accentFill(this.dark()) : controlBg(this.dark(), this.immersive()))
+          .opacity(this.canCapture() ? 1 : 0.6)
+          .enabled(this.canCapture())
+          .accessibilityText(this.captureButtonLabel())
+          .onClick(() => this.capture())
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 16 + this.safeBottom })
+        .backgroundColor(cardBg(this.dark(), this.immersive()))
+        .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+      }
     }
     .width('100%')
     .height('100%')

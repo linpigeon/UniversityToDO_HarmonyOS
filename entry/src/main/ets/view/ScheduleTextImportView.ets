@@ -148,6 +148,55 @@ export struct ScheduleTextImportView {
     });
   }
 
+  private exportCsv(): void {
+    if (this.busy) {
+      return;
+    }
+    const content = this.store.exportScheduleCsv();
+    if (content.trim().length === 0) {
+      this.message = '当前没有可导出的课程';
+      return;
+    }
+    this.busy = true;
+    const context = getContext(this) as common.UIAbilityContext;
+    const pickerInstance = new picker.DocumentViewPicker(context);
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, '0')}${now.getDate().toString().padStart(2, '0')}`;
+    pickerInstance.save({
+      newFileNames: [`UniversityTodos-schedule-${stamp}.csv`],
+      fileSuffixChoices: ['CSV 课表|.csv']
+    }).then(async (targets: string[]): Promise<void> => {
+      if (this.disposed) {
+        return;
+      }
+      if (targets.length === 0) {
+        this.message = '已取消导出';
+        return;
+      }
+      const file = await fs.open(targets[0], fs.OpenMode.CREATE | fs.OpenMode.WRITE_ONLY | fs.OpenMode.TRUNC);
+      try {
+        const encoded = new util.TextEncoder().encodeInto('\uFEFF' + content);
+        await fs.write(file.fd, encoded.buffer);
+      } finally {
+        try {
+          await fs.close(file);
+        } catch (_) {
+        }
+      }
+      if (!this.disposed) {
+        this.message = '已导出 CSV 课表';
+      }
+    }).catch((error: Error) => {
+      if (!this.disposed) {
+        this.message = `导出 CSV 失败：${error.message}`;
+      }
+    }).finally(() => {
+      if (!this.disposed) {
+        this.busy = false;
+      }
+    });
+  }
+
   private importText(): void {
     if (this.busy) {
       return;
@@ -205,7 +254,7 @@ export struct ScheduleTextImportView {
 
       Column({ space: 12 }) {
         Column() {
-          Text('支持 WakeUp（.wakeup_schedule）、iCalendar（.ics）与 11 列 CSV/TSV（课程、教师、地点、星期、起止节、起止周、单双周、起止时间）')
+          Text('支持 WakeUp（.wakeup_schedule / 7 列 CSV）、iCalendar（.ics）与智能表头/11 列 CSV/TSV 导入导出')
             .fontSize(11.5)
             .fontColor(textSecondary(this.dark()))
             .lineHeight(18)
@@ -265,7 +314,7 @@ export struct ScheduleTextImportView {
             .onClick(() => this.chooseFile())
           Button('导出 ICS', { type: ButtonType.Capsule })
             .height(42)
-            .padding({ left: 16, right: 16 })
+            .padding({ left: 14, right: 14 })
             .fontSize(12.5)
             .fontColor(accentPrimary(this.dark()))
             .borderWidth(this.immersive() ? 0.75 : 0)
@@ -274,6 +323,17 @@ export struct ScheduleTextImportView {
             .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
             .enabled(!this.busy)
             .onClick(() => this.exportIcs())
+          Button('导出 CSV', { type: ButtonType.Capsule })
+            .height(42)
+            .padding({ left: 14, right: 14 })
+            .fontSize(12.5)
+            .fontColor(accentPrimary(this.dark()))
+            .borderWidth(this.immersive() ? 0.75 : 0)
+            .borderColor(glassHighlightColor(this.dark(), this.immersive()))
+            .backgroundColor(controlBg(this.dark(), this.immersive()))
+            .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
+            .enabled(!this.busy)
+            .onClick(() => this.exportCsv())
           Button('导入', { type: ButtonType.Capsule })
             .layoutWeight(1)
             .height(42)

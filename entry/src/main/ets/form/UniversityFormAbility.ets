@@ -47,16 +47,39 @@ export default class UniversityFormAbility extends FormExtensionAbility {
 
   onFormEvent(formId: string, message: string): void {
     let target = message;
+    let action = '';
+    let todoId = '';
     try {
       const params = JSON.parse(message) as Record<string, string>;
-      target = params.target ?? '';
+      action = params['action'] ?? '';
+      todoId = params['todoId'] ?? '';
+      target = params['target'] ?? '';
     } catch {
+    }
+    if (action === 'toggleDone' && todoId.length > 0) {
+      this.handleToggleTodoDone(formId, todoId).catch((err: Object) => {
+        hilog.error(0x0000, 'UniversityWidget', 'Failed to toggle todo %{public}s: %{public}s',
+          todoId, JSON.stringify(err));
+        this.refresh(formId);
+      });
+      return;
     }
     if (target === 'planned' || target === 'announcement' || target === 'myday') {
       this.tabs.set(formId, target);
       this.persistFormStateSync(formId, target, this.getDimension(formId), this.getFormName(formId), true);
     }
     this.refresh(formId);
+  }
+
+  private async handleToggleTodoDone(formId: string, todoId: string): Promise<void> {
+    const database = WidgetData.open(this.context);
+    await WidgetData.toggleTodoDone(database, todoId, this.getTab(formId));
+    this.refresh(formId);
+    this.names.forEach((name: string, id: string) => {
+      if (id !== formId && name === TODO_WIDGET_NAME) {
+        this.refresh(id);
+      }
+    });
   }
 
   onUpdateForm(formId: string): void {

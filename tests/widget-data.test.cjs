@@ -38,9 +38,13 @@ function makeDatabase({ settings, local, cacheItems = [], manualItems = [], sche
   const schedule = new ScheduleFile();
   schedule.items = scheduleItems;
   schedule.periods = defaultPeriods();
+  let currentLocal = local;
   return {
     loadSettings: () => settings,
-    loadLocalState: () => local,
+    loadLocalState: () => currentLocal,
+    saveLocalState: async (nextLocal) => {
+      currentLocal = LocalState.from(nextLocal);
+    },
     loadCache: () => ({ items: cacheItems }),
     loadManualTodos: () => manualItems,
     loadSchedule: () => schedule
@@ -306,9 +310,63 @@ const obfRules = fs.readFileSync(path.join(ROOT, 'entry/obfuscation-rules.txt'),
 for (const prop of [
   'sessions', 'scheduleItemId', 'ongoing', 'soon', 'accent',
   'overdue', 'urgent', 'starred', 'unread', 'dateLabel',
-  'weekLabel', 'totalCount', 'overdueCount'
+  'weekLabel', 'totalCount', 'overdueCount', 'todoId'
 ]) {
   assert.ok(new RegExp(`^${prop}$`, 'm').test(obfRules), `obfuscation-rules.txt missing ${prop}`);
 }
 
-console.log('桌面小组件数据摘要、课程状态与静态合规测试通过');
+const todoWidgetCardSrc = fs.readFileSync(path.join(ROOT, 'entry/src/main/ets/form/pages/TodoWidgetCard.ets'), 'utf8');
+assert.ok(todoWidgetCardSrc.includes('toggleDone'), 'TodoWidgetCard.ets must trigger toggleDone');
+assert.ok(todoWidgetCardSrc.includes('postCardAction'), 'TodoWidgetCard.ets must use postCardAction');
+
+(async () => {
+  // 5. WidgetData.toggleTodoDone: check/uncheck homework, reject platform-completed, toggle announcement read
+  const toggleLocal = new LocalState();
+  toggleLocal.inMyDay = ['hw-toggle-1'];
+  const toggleDb = makeDatabase({
+    settings: settingsWithTerm,
+    local: toggleLocal,
+    cacheItems: [
+      makeTodo({ id: 'hw-toggle-1', title: '待勾选作业', dueAt: future1 }),
+      makeTodo({ id: 'hw-platform-done', title: '平台已完成', dueAt: future1, status: TodoStatus.Completed }),
+      makeTodo({ id: 'ann-toggle-1', kind: TodoKind.Announcement, title: '测试公告', publishedAt: nowMs })
+    ],
+    manualItems: [
+      makeTodo({ id: 'custom-toggle-1', kind: TodoKind.Custom, title: '自建待办', dueAt: future2 })
+    ]
+  });
+
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, '   ', 'myday'), false);
+  assert.strictEqual(WidgetData.todos(toggleDb, 'myday').some((t) => t.id === 'hw-toggle-1'), true);
+  assert.strictEqual(WidgetData.todos(toggleDb, 'planned').some((t) => t.id === 'hw-toggle-1'), true);
+
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'hw-toggle-1', 'myday'), true);
+  assert.strictEqual(toggleDb.loadLocalState().done.includes('hw-toggle-1'), true);
+  assert.strictEqual(WidgetData.todos(toggleDb, 'myday').some((t) => t.id === 'hw-toggle-1'), false);
+  assert.strictEqual(WidgetData.todos(toggleDb, 'planned').some((t) => t.id === 'hw-toggle-1'), false);
+
+  // Toggle again unchecks
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'hw-toggle-1', 'myday'), true);
+  assert.strictEqual(toggleDb.loadLocalState().done.includes('hw-toggle-1'), false);
+  assert.strictEqual(WidgetData.todos(toggleDb, 'myday').some((t) => t.id === 'hw-toggle-1'), true);
+
+  // Manual todo check
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'custom-toggle-1', 'planned'), true);
+  assert.strictEqual(toggleDb.loadLocalState().done.includes('custom-toggle-1'), true);
+
+  // Platform-completed item returns false and leaves local_state unchanged
+  const beforeDone = toggleDb.loadLocalState().done.slice();
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'hw-platform-done', 'planned'), false);
+  assert.deepStrictEqual(toggleDb.loadLocalState().done, beforeDone);
+
+  // Announcement tab toggles readAnnouncements
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'ann-toggle-1', 'announcement'), true);
+  assert.strictEqual(toggleDb.loadLocalState().readAnnouncements.includes('ann-toggle-1'), true);
+  assert.strictEqual(await WidgetData.toggleTodoDone(toggleDb, 'ann-toggle-1', 'announcement'), true);
+  assert.strictEqual(toggleDb.loadLocalState().readAnnouncements.includes('ann-toggle-1'), false);
+
+  console.log('桌面小组件数据摘要、课程状态与静态合规测试通过');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

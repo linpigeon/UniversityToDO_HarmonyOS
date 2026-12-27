@@ -34,11 +34,20 @@ export function normalizeCloudPushProfile(value: string): string {
   return /^[A-Za-z0-9._-]{1,32}$/.test(trimmed) ? trimmed : '';
 }
 
+export class CloudPushExternalChannel {
+  type: string = '';
+  url: string = '';
+  token: string = '';
+  name: string = '';
+  enabled: boolean = true;
+}
+
 export class CloudPushDevicePatch {
   pushEnabled?: boolean;
   pushCategory?: string;
   pushProfile?: string;
   enableSseNotifications?: boolean;
+  channels?: CloudPushExternalChannel[];
 }
 
 export class CloudPushRegistration {
@@ -58,6 +67,7 @@ export class CloudPushRegistration {
   todos: TodoItem[] = [];
   schedule: ScheduleFile = new ScheduleFile();
   localState: LocalState = new LocalState();
+  channels: CloudPushExternalChannel[] = [];
 }
 
 interface CloudPushErrorResponse {
@@ -105,6 +115,28 @@ export function parseCloudPushPollResult(raw: string): CloudPushPollResult {
   return result;
 }
 
+function serializeExternalChannels(channels: CloudPushExternalChannel[]): Object[] {
+  const out: Object[] = [];
+  for (const ch of channels) {
+    if (!ch || typeof ch !== 'object') {
+      continue;
+    }
+    const chType = typeof ch.type === 'string' ? ch.type.trim().toLowerCase() : '';
+    const chUrl = typeof ch.url === 'string' ? ch.url.trim() : '';
+    if (chType.length === 0 || chUrl.length === 0) {
+      continue;
+    }
+    const dto = new CloudPushExternalChannel();
+    dto.type = chType;
+    dto.url = chUrl;
+    dto.token = typeof ch.token === 'string' ? ch.token.trim() : '';
+    dto.name = typeof ch.name === 'string' ? ch.name.trim() : '';
+    dto.enabled = ch.enabled !== false;
+    out.push(dto);
+  }
+  return out;
+}
+
 export function serializeCloudPushRegistration(registration: CloudPushRegistration): string {
   const payload: Record<string, Object> = {};
   payload['contractVersion'] = registration.contractVersion;
@@ -128,6 +160,12 @@ export function serializeCloudPushRegistration(registration: CloudPushRegistrati
   payload['todos'] = registration.todos;
   payload['schedule'] = registration.schedule;
   payload['localState'] = registration.localState;
+  if (Array.isArray(registration.channels) && registration.channels.length > 0) {
+    const channels = serializeExternalChannels(registration.channels);
+    if (channels.length > 0) {
+      payload['channels'] = channels;
+    }
+  }
   return JSON.stringify(payload);
 }
 
@@ -152,6 +190,9 @@ export class CloudPushService {
     }
     if (patch.enableSseNotifications !== undefined) {
       body['enableSseNotifications'] = patch.enableSseNotifications;
+    }
+    if (patch.channels !== undefined) {
+      body['channels'] = serializeExternalChannels(patch.channels);
     }
     await CloudPushService.request(url, deviceId, apiKey, http.RequestMethod.PATCH, JSON.stringify(body), '');
   }

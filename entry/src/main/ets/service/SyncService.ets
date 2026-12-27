@@ -4,14 +4,21 @@ import { DEFAULT_YKT_BASE_URL, normalizeYktBaseUrl } from '../model/AppSettings'
 import { NetworkClient, cookieValue, isAuthExpiredError } from './NetworkClient';
 import {
   CHAOXING_HOMEWORK_LIST_URL,
+  chaoxingActiveListUrl,
+  ChaoxingActivityItem,
   ChaoxingCourseWorkItem,
+  chaoxingGroupTaskMyInfoUrl,
   ChaoxingNoticeItem,
+  chaoxingTopicDiscussInfoUrl,
   cleanHtml,
   extractWorkListUrlFromCoursePage,
   mapChaoxingStatus,
+  parseChaoxingCourseActivities,
   parseChaoxingCourseWorks,
+  parseChaoxingGroupTaskSubmissionStatus,
   parseChaoxingNoticeList,
   parseChaoxingTasks,
+  parseChaoxingTopicDiscussUrl,
   parsePendingTaskPointCount,
   parsePigaiTasks,
   pickBetterChaoxingStatus
@@ -103,6 +110,7 @@ interface ChaoxingCourseContent {
   id?: FlexibleValue;
   cpi?: FlexibleValue;
   name?: string;
+  state?: FlexibleValue;
   isretire?: FlexibleValue;
   course?: ChaoxingCourseCollection;
 }
@@ -592,10 +600,19 @@ export class SyncService {
     return null;
   }
 
-  async syncChaoxing(cookie: string, previous: CourseSummary[]): Promise<ChaoxingSyncResult> {
+  async syncChaoxing(
+    cookie: string,
+    previous: CourseSummary[],
+    timetableCourseNames: string[] = [],
+    trackedCourseKeys: string[] = [],
+    excludedCourseKeys: string[] = [],
+    includeAllActive: boolean = false
+  ): Promise<ChaoxingSyncResult> {
     const result = new ChaoxingSyncResult();
     const base = 'https://mooc1-api.chaoxing.com';
     const anchor = Date.now();
+    const fid = cookieValue(cookie, 'fid') || '0';
+    const uid = cookieValue(cookie, '_uid').trim();
 
     const noticesPromise = (async (): Promise<ChaoxingNoticeItem[]> => {
       try {
@@ -647,32 +664,137 @@ export class SyncService {
       course.name = (courseData.name ?? '').trim().length > 0 ? (courseData.name ?? '').trim() : (content.name ?? '');
       parsedCourses.push({
         course,
-        isRetired: flexibleNumber(content.isretire) === 1,
+        isRetired: flexibleNumber(content.state) === 1 || flexibleNumber(content.isretire) === 1,
         workListUrl: ''
       });
     }
 
+    const activeTaskCourseIds = new Set<number>();
+    for (const h of homeworks) {
+      if (h.classroomId > 0) {
+        activeTaskCourseIds.add(h.classroomId);
+      }
+    }
+    for (const ex of exams) {
+      if (ex.classroomId > 0 && (ex.status !== TodoStatus.Completed || ex.remainingAtSync !== null)) {
+        activeTaskCourseIds.add(ex.classroomId);
+      }
+    }
+    for (const n of notices) {
+      if (n.courseId > 0) {
+        activeTaskCourseIds.add(n.courseId);
+      }
+    }
+
+    const classifyInputs: ChaoxingCourseClassifyInput[] = parsedCourses.map(
+      (entry: ParsedChaoxingChannel): ChaoxingCourseClassifyInput =>
+        new ChaoxingCourseClassifyEntry(entry.course.courseId, entry.course.clazzId, entry.course.name, entry.isRetired)
+    );
+    const reasons = classifyChaoxingCourses(
+      classifyInputs,
+      activeTaskCourseIds,
+      timetableCourseNames,
+      new Set<string>(trackedCourseKeys),
+      new Set<string>(excludedCourseKeys),
+      includeAllActive
+    );
+
+    const previousMap = new Map<string, CourseSummary>();
+    for (const prev of previous) {
+      previousMap.set(chaoxingCourseKey(prev.courseId, prev.clazzId), prev);
+    }
+
     const courseOut: (CourseSummary | null)[] = new Array<CourseSummary | null>(parsedCourses.length).fill(null);
-    await runWithConcurrency(parsedCourses.length, 4, async (idx: number): Promise<void> => {
+    const fetchIndices: number[] = [];
+    for (let i = 0; i < parsedCourses.length; i++) {
+      const entry = parsedCourses[i];
+      const key = chaoxingCourseKey(entry.course.courseId, entry.course.clazzId);
+      const reason = reasons[key] ?? 'inactive_history';
+      if (shouldFetchChaoxingCourseReason(reason)) {
+        fetchIndices.push(i);
+      } else {
+        const cached = previousMap.get(key);
+        courseOut[i] = cached !== undefined
+          ? cloneCourseSummary(cached, entry.isRetired)
+          : cloneCourseSummary(entry.course, true);
+      }
+    }
+
+    const collectedActivities: ChaoxingActivityItem[] = [];
+    await runWithConcurrency(fetchIndices.length, CHAOXING_MAX_CONCURRENT_FETCHES, async (pos: number): Promise<void> => {
+      const idx = fetchIndices[pos];
       const entry = parsedCourses[idx];
       const course = entry.course;
+      const key = chaoxingCourseKey(course.courseId, course.clazzId);
       try {
         const page = await NetworkClient.get(
           `https://mooc1-2.chaoxing.com/visit/stucoursemiddle?courseid=${course.courseId}&clazzid=${course.clazzId}&vc=1&cpi=${course.personId}`,
           cookie, 'https://mooc1-2.chaoxing.com/');
-        course.pendingCount = parsePendingTaskPointCount(page);
+        course.pendingCount = entry.isRetired ? 0 : parsePendingTaskPointCount(page);
         entry.workListUrl = extractWorkListUrlFromCoursePage(page);
         courseOut[idx] = course;
       } catch (error) {
         if (isAuthExpiredError(error)) {
           throw error as Error;
         }
-        const cached = previous.find((item: CourseSummary) =>
-          item.courseId === course.courseId && item.clazzId === course.clazzId);
-        if (cached) {
-          courseOut[idx] = cached;
+        const cached = previousMap.get(key);
+        if (cached !== undefined) {
+          courseOut[idx] = cloneCourseSummary(cached, entry.isRetired);
         }
         result.warnings.push(`${course.name}：任务点暂时无法读取`);
+        return;
+      }
+
+      try {
+        const activeJson = await NetworkClient.get(
+          chaoxingActiveListUrl(course.courseId, course.clazzId, fid),
+          cookie,
+          'https://mobilelearn.chaoxing.com/'
+        );
+        const activities = parseChaoxingCourseActivities(
+          activeJson, course.courseId, course.clazzId, course.name, fid, course.personId
+        );
+        for (const act of activities) {
+          if (act.kind === 'group_task' && act.status !== TodoStatus.Completed && uid.length > 0) {
+            try {
+              const groupJson = await NetworkClient.get(
+                chaoxingGroupTaskMyInfoUrl(act.activeId, uid),
+                cookie,
+                'https://mobilelearn.chaoxing.com/'
+              );
+              const subStatus = parseChaoxingGroupTaskSubmissionStatus(groupJson);
+              if (subStatus.submitted) {
+                act.status = TodoStatus.Completed;
+                act.platformStatusText = subStatus.isMarked ? '分组任务 · 已批阅' : '分组任务 · 已提交';
+              }
+            } catch (err) {
+              if (isAuthExpiredError(err)) {
+                throw err as Error;
+              }
+            }
+          } else if (act.kind === 'topic_discuss') {
+            try {
+              const discussJson = await NetworkClient.get(
+                chaoxingTopicDiscussInfoUrl(act.activeId),
+                cookie,
+                'https://mobilelearn.chaoxing.com/'
+              );
+              const topicUrl = parseChaoxingTopicDiscussUrl(discussJson, course.personId);
+              if (topicUrl.length > 0) {
+                act.sourceUrl = topicUrl;
+              }
+            } catch (err) {
+              if (isAuthExpiredError(err)) {
+                throw err as Error;
+              }
+            }
+          }
+          collectedActivities.push(act);
+        }
+      } catch (error) {
+        if (isAuthExpiredError(error)) {
+          throw error as Error;
+        }
       }
     });
 
@@ -691,20 +813,12 @@ export class SyncService {
       }
     }
 
-    const relevantCourseIds = new Set<number>();
-    for (const h of homeworks) {
-      if (h.classroomId > 0) relevantCourseIds.add(h.classroomId);
-    }
-    for (const n of notices) {
-      if (n.courseId > 0) relevantCourseIds.add(n.courseId);
-    }
-
     const workTargets = parsedCourses
-      .filter((entry) => entry.workListUrl.length > 0 && (!entry.isRetired || relevantCourseIds.has(entry.course.courseId)))
+      .filter((entry) => entry.workListUrl.length > 0 && (!entry.isRetired || activeTaskCourseIds.has(entry.course.courseId)))
       .slice(0, 10);
 
     const courseWorks: ChaoxingCourseWorkItem[] = [];
-    await runWithConcurrency(workTargets.length, 4, async (idx: number): Promise<void> => {
+    await runWithConcurrency(workTargets.length, CHAOXING_MAX_CONCURRENT_FETCHES, async (idx: number): Promise<void> => {
       const target = workTargets[idx];
       try {
         const html = await NetworkClient.get(target.workListUrl, cookie, 'https://mooc1-2.chaoxing.com/');
@@ -720,7 +834,7 @@ export class SyncService {
       }
     });
 
-    result.items = mergeChaoxingAll(homeworks, exams, courseWorks, notices, courseWorkUrls);
+    result.items = mergeChaoxingAll(homeworks, exams, courseWorks, notices, courseWorkUrls, collectedActivities, anchor);
     return result;
   }
 
@@ -731,10 +845,158 @@ export class SyncService {
   }
 }
 
+export const CHAOXING_MAX_CONCURRENT_FETCHES: number = 3;
+export const CHAOXING_FALLBACK_COURSE_LIMIT: number = 15;
+
+export interface ChaoxingCourseClassifyInput {
+  courseId: number;
+  clazzId: number;
+  courseName: string;
+  isRetired: boolean;
+}
+
+class ChaoxingCourseClassifyEntry implements ChaoxingCourseClassifyInput {
+  courseId: number;
+  clazzId: number;
+  courseName: string;
+  isRetired: boolean;
+
+  constructor(courseId: number, clazzId: number, courseName: string, isRetired: boolean) {
+    this.courseId = courseId;
+    this.clazzId = clazzId;
+    this.courseName = courseName;
+    this.isRetired = isRetired;
+  }
+}
+
+export function chaoxingCourseKey(courseId: number, clazzId: number): string {
+  return `${courseId}-${clazzId}`;
+}
+
+export function normalizeChaoxingCourseName(raw: string): string {
+  let s = (raw ?? '').trim();
+  if (s.length === 0) {
+    return '';
+  }
+  const termPrefixPattern = /^(?:\d{4}\s*[-–—]\s*\d{4}(?:\s*[-–—]\s*[123])?(?:\s*学年第?[一二三123]?学期)?|\d{2,4}\s*[春夏秋冬](?:季)?(?:学期)?)\s*[-_:：·.\s]*/i;
+  s = s.replace(termPrefixPattern, '');
+  s = s.replace(/\([^)]*\)|（[^）]*）|\[[^\]]*\]|【[^】]*】/g, ' ');
+  s = s.replace(termPrefixPattern, '');
+  s = s.replace(/[\s\-_.:：;；,，。、!！?？~～'"“”‘’/\\|·•@#%^&*+=<>《》〈〉「」『』]+/g, '');
+  s = s.toLowerCase();
+  const suffixMatch = /(?:iii|iv|ii|[a-d]|[1-4]|i|[Ⅰ-Ⅳⅰ-ⅳ]|[一二三四])$/.exec(s);
+  if (suffixMatch !== null) {
+    const prefixLen = s.length - suffixMatch[0].length;
+    if (prefixLen >= 2) {
+      s = s.substring(0, prefixLen);
+    }
+  }
+  return s;
+}
+
+export function matchesTimetableCourse(courseName: string, normalizedTimetableNames: Set<string>): boolean {
+  const norm = normalizeChaoxingCourseName(courseName);
+  if (norm.length === 0) {
+    return false;
+  }
+  if (normalizedTimetableNames.has(norm)) {
+    return true;
+  }
+  if (norm.length >= 3) {
+    let matched = false;
+    normalizedTimetableNames.forEach((ttName: string) => {
+      if (!matched && ttName.length >= 3 && (norm.includes(ttName) || ttName.includes(norm))) {
+        matched = true;
+      }
+    });
+    return matched;
+  }
+  return false;
+}
+
+export function shouldFetchChaoxingCourseReason(reason: string): boolean {
+  return reason === 'pinned' || reason === 'active_task' ||
+    reason === 'current_timetable' || reason === 'fallback_recent';
+}
+
+export function classifyChaoxingCourses(
+  courses: ChaoxingCourseClassifyInput[],
+  activeTaskCourseIds: Set<number>,
+  timetableCourseNames: string[] = [],
+  trackedCourseKeys: Set<string> = new Set<string>(),
+  excludedCourseKeys: Set<string> = new Set<string>(),
+  includeAllActive: boolean = false
+): Record<string, string> {
+  const normalizedTimetableNames = new Set<string>();
+  for (const name of timetableCourseNames) {
+    const norm = normalizeChaoxingCourseName(name);
+    if (norm.length > 0) {
+      normalizedTimetableNames.add(norm);
+    }
+  }
+  const hasExplicitAnchor =
+    trackedCourseKeys.size > 0 || activeTaskCourseIds.size > 0 || normalizedTimetableNames.size > 0;
+
+  const reasons: Record<string, string> = {};
+  const orderedKeys: string[] = [];
+  for (const c of courses) {
+    const key = chaoxingCourseKey(c.courseId, c.clazzId);
+    let reason: string;
+    if (excludedCourseKeys.has(key)) {
+      reason = 'excluded';
+    } else if (trackedCourseKeys.has(key)) {
+      reason = 'pinned';
+    } else if (activeTaskCourseIds.has(c.courseId)) {
+      reason = 'active_task';
+    } else if (c.isRetired) {
+      reason = 'retired';
+    } else if (includeAllActive) {
+      reason = 'fallback_recent';
+    } else if (matchesTimetableCourse(c.courseName, normalizedTimetableNames)) {
+      reason = 'current_timetable';
+    } else {
+      reason = 'inactive_history';
+    }
+    reasons[key] = reason;
+    orderedKeys.push(key);
+  }
+
+  if (!includeAllActive && !hasExplicitAnchor) {
+    let promoted = 0;
+    for (const key of orderedKeys) {
+      if (promoted >= CHAOXING_FALLBACK_COURSE_LIMIT) {
+        break;
+      }
+      if (reasons[key] === 'inactive_history') {
+        reasons[key] = 'fallback_recent';
+        promoted++;
+      }
+    }
+  }
+
+  return reasons;
+}
+
+function cloneCourseSummary(src: CourseSummary, forceZeroPending: boolean): CourseSummary {
+  const copy = new CourseSummary();
+  copy.courseId = src.courseId;
+  copy.clazzId = src.clazzId;
+  copy.personId = src.personId;
+  copy.name = src.name;
+  copy.className = src.className;
+  copy.pendingCount = forceZeroPending ? 0 : src.pendingCount;
+  copy.taskPoints = src.taskPoints.slice();
+  return copy;
+}
+
 interface ParsedChaoxingChannel {
   course: CourseSummary;
   isRetired: boolean;
   workListUrl: string;
+}
+
+class ConcurrencyAbortHolder {
+  error: Error | null = null;
 }
 
 async function runWithConcurrency(
@@ -747,16 +1009,31 @@ async function runWithConcurrency(
   }
   const workerCount = Math.max(1, Math.min(limit, total));
   let cursor = 0;
+  const abortHolder = new ConcurrencyAbortHolder();
   const runners: Promise<void>[] = [];
   for (let w = 0; w < workerCount; w++) {
     runners.push((async (): Promise<void> => {
-      while (cursor < total) {
+      while (abortHolder.error === null && cursor < total) {
         const idx = cursor++;
-        await worker(idx);
+        try {
+          await worker(idx);
+        } catch (err) {
+          if (isAuthExpiredError(err)) {
+            if (abortHolder.error === null) {
+              abortHolder.error = err instanceof Error ? err : new Error(String(err));
+            }
+            break;
+          }
+          throw err as Error;
+        }
       }
     })());
   }
   await Promise.all(runners);
+  if (abortHolder.error !== null) {
+    const errToThrow: Error = abortHolder.error;
+    throw errToThrow;
+  }
 }
 
 async function fetchChaoxingNotices(cookie: string, maxPages: number = 2): Promise<ChaoxingNoticeItem[]> {
@@ -839,7 +1116,9 @@ export function mergeChaoxingAll(
   exams: TodoItem[],
   courseWorks: ChaoxingCourseWorkItem[],
   notices: ChaoxingNoticeItem[],
-  courseWorkUrls: Record<number, string> = {}
+  courseWorkUrls: Record<number, string> = {},
+  activities: ChaoxingActivityItem[] = [],
+  anchor: number = Date.now()
 ): TodoItem[] {
   const noticeByWorkId = new Map<number, ChaoxingNoticeItem>();
   const noticeByExamId = new Map<number, ChaoxingNoticeItem>();
@@ -973,6 +1252,34 @@ export function mergeChaoxingAll(
         item.publishedAt = pub;
       }
     }
+    merged.push(item);
+  }
+
+  for (const act of activities) {
+    if (act.activeId <= 0) {
+      continue;
+    }
+    const id = act.kind === 'group_task' ? `hw-cx-group-${act.activeId}` : `hw-cx-discuss-${act.activeId}`;
+    if (seenIds.has(id)) {
+      continue;
+    }
+    seenIds.add(id);
+    const item = new TodoItem();
+    item.id = id;
+    item.kind = TodoKind.Homework;
+    item.title = act.title;
+    item.courseName = act.courseName;
+    item.subject = act.courseName;
+    item.classroomId = act.courseId;
+    item.dueAt = act.endAt;
+    item.publishedAt = act.startAt;
+    if (act.endAt === null && act.remainingMs !== null) {
+      item.deadlineAnchor = anchor;
+      item.remainingAtSync = act.remainingMs;
+    }
+    item.status = act.status;
+    item.platformStatusText = act.platformStatusText;
+    item.sourceUrl = act.sourceUrl;
     merged.push(item);
   }
 

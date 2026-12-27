@@ -11,6 +11,9 @@ test('注册校验接受五平台会话和有效参数', () => {
   assert.deepEqual(value.sessions, { ykt: 'cookie', jw: 'jw-cookie' });
   assert.throws(() => validateRegistration({ pushToken: '', sessions: {}, term: 202601, universityId: 3214 }), /pushToken/);
   assert.throws(() => validateRegistration({ pushToken: 'token', sessions: {}, term: -1, universityId: 3214 }), /学期/);
+  const autoDetectUni = validateRegistration({ pushToken: 'token', sessions: {}, term: 202601, universityId: 0 });
+  assert.equal(autoDetectUni.universityId, 0);
+  assert.throws(() => validateRegistration({ pushToken: 'token', sessions: {}, term: 202601, universityId: -1 }), /学校/);
   const utility = validateRegistration({
     pushToken: 'token',
     sessions: { water: 'water-cookie' },

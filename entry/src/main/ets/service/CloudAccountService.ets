@@ -12,15 +12,15 @@ export class CloudDeviceIdentity {
   deviceName: string = 'HarmonyOS 设备';
   platform: string = 'harmonyos';
   osInfo: string = 'HarmonyOS';
-  appVersion: string = '1.7';
+  appVersion: string = '1.9.0';
 }
 
 export function detectCloudDeviceIdentity(deviceId: string, customDeviceName: string = '',
-  appVersion: string = '1.7'): CloudDeviceIdentity {
+  appVersion: string = '1.9.0'): CloudDeviceIdentity {
   const identity = new CloudDeviceIdentity();
   identity.deviceId = deviceId.trim();
   identity.platform = 'harmonyos';
-  identity.appVersion = appVersion.trim().length > 0 ? appVersion.trim() : '1.7';
+  identity.appVersion = appVersion.trim().length > 0 ? appVersion.trim() : '1.9.0';
 
   const rawCustom = customDeviceName.trim();
   let detectedName = rawCustom === '未知设备' ? '' : rawCustom;
@@ -160,6 +160,31 @@ export class CloudNotificationItem {
   title: string = '';
   body: string = '';
   createdAt: number = 0;
+  sourceDeviceId: string = '';
+}
+
+export function isSingleDevicePrivateNotification(id: string, kind: string): boolean {
+  const cleanId = id.trim();
+  const lowerKind = kind.trim().toLowerCase();
+  if (cleanId.startsWith('test-push:') || lowerKind === 'test') {
+    return true;
+  }
+  if (lowerKind === 'session_expired' || /session[-_]?expired/i.test(cleanId)) {
+    return true;
+  }
+  return false;
+}
+
+export function shouldAcceptCloudNotification(item: CloudNotificationItem, currentDeviceId: string): boolean {
+  if (!isSingleDevicePrivateNotification(item.id, item.kind)) {
+    return true;
+  }
+  const sourceId = item.sourceDeviceId.trim();
+  const targetId = currentDeviceId.trim();
+  if (sourceId.length > 0 && targetId.length > 0 && sourceId !== targetId) {
+    return false;
+  }
+  return true;
 }
 
 export class CloudNotificationsResponse {
@@ -194,19 +219,24 @@ export class CloudNotificationInboxState {
 export function collectUnseenNotifications(
   state: CloudNotificationInboxState,
   incoming: CloudNotificationItem[],
-  latestSeq?: number
+  latestSeq?: number,
+  currentDeviceId: string = ''
 ): CloudNotificationItem[] {
   const unseen: CloudNotificationItem[] = [];
   let maxSeq = state.lastSeq;
   if (typeof latestSeq === 'number' && Number.isFinite(latestSeq) && latestSeq > maxSeq) {
     maxSeq = Math.floor(latestSeq);
   }
+  const filterDeviceId = currentDeviceId.trim();
   for (const item of incoming) {
     if (typeof item.seq === 'number' && Number.isFinite(item.seq) && item.seq > maxSeq) {
       maxSeq = Math.floor(item.seq);
     }
     const id = item.id.trim();
     if (id.length === 0) {
+      continue;
+    }
+    if (filterDeviceId.length > 0 && !shouldAcceptCloudNotification(item, filterDeviceId)) {
       continue;
     }
     if (state.shownIds.indexOf(id) >= 0) {
@@ -354,6 +384,7 @@ function parseNotificationItemObject(src: Record<string, Object | null>): CloudN
   item.title = readStr(src, 'title');
   item.body = readStr(src, 'body');
   item.createdAt = readTimestamp(src, 'createdAt');
+  item.sourceDeviceId = readStr(src, 'sourceDeviceId').trim() || readStr(src, 'targetDeviceId').trim();
   return item;
 }
 
@@ -928,10 +959,12 @@ export class CloudAccountService {
     const cleanToken = requireToken(token);
     const safeSince = Math.max(0, Math.floor(sinceSeq));
     const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const cleanDevice = deviceId.trim();
+    const deviceParam = cleanDevice.length > 0 ? `&deviceId=${encodeURIComponent(cleanDevice)}` : '';
     const res = await CloudAccountService.sendRequest(
       baseUrl,
       http.RequestMethod.GET,
-      `/v1/notifications?since=${safeSince}&limit=${safeLimit}`,
+      `/v1/notifications?since=${safeSince}&limit=${safeLimit}${deviceParam}`,
       cleanToken,
       deviceId
     );

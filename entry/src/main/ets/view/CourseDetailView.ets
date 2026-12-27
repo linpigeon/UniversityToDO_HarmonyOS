@@ -1,5 +1,6 @@
 import { AppStore } from '../viewmodel/AppStore';
 import { CourseSummary } from '../model/Course';
+import { TodoSource } from '../model/TodoItem';
 import {
   TodoColors,
   TodoRadius,
@@ -147,8 +148,10 @@ export struct CourseDetailView {
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
             .backgroundColor(accentFill(this.store.isDark()))
-            .onClick(() => this.openSafeUrl(
-              `https://mooc1-2.chaoxing.com/visit/stucoursemiddle?courseid=${this.course.courseId}&clazzid=${this.course.clazzId}&vc=1&cpi=${this.course.personId}`))
+            .onClick(() => {
+              const courseUrl = `https://mooc1-2.chaoxing.com/visit/stucoursemiddle?courseid=${this.course.courseId}&clazzid=${this.course.clazzId}&vc=1&cpi=${this.course.personId}`;
+              this.store.openTodoSourceApp(TodoSource.Chaoxing, courseUrl).catch(() => {});
+            })
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 8, bottom: 32 })

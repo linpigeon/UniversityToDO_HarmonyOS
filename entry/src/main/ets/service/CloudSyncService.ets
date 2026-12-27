@@ -1,7 +1,25 @@
 import { http } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
-import { LocalState, setMarker } from '../model/AppSettings';
-import { PeriodSlot } from '../model/Schedule';
+import {
+  AppSettings,
+  DEFAULT_YKT_BASE_URL,
+  isValidJwUrl,
+  isValidYktBaseUrl,
+  LocalState,
+  normalizeUpdateSource,
+  normalizeYktBaseUrl,
+  setMarker
+} from '../model/AppSettings';
+import {
+  NamedTimetable,
+  PeriodScheduleProfile,
+  PeriodSlot,
+  ScheduleFile,
+  ScheduleItem,
+  ScheduleOverride,
+  ScheduleOverrideType,
+  WeekParity
+} from '../model/Schedule';
 import { normalizeTags, TodoItem, TodoKind, TodoPriority, TodoStatus } from '../model/TodoItem';
 
 export const CLOUD_SYNC_PROTOCOL_VERSION: number = 1;
@@ -10,6 +28,8 @@ export const KIND_MANUAL_TODO: string = 'manual_todo';
 export const KIND_LOCAL_FLAG: string = 'local_flag';
 export const KIND_SCHEDULE: string = 'schedule';
 export const SCHEDULE_RECORD_ID: string = 'periods-bundle';
+export const KIND_OVERVIEW_CARDS: string = 'overview_cards';
+export const OVERVIEW_CARDS_RECORD_ID: string = 'default';
 const PAIRING_PREFIX: string = 'utodo-sync://v1?';
 
 export class CloudSyncPairing {
@@ -32,6 +52,7 @@ export class CloudSseNotificationItem {
   title: string = '';
   body: string = '';
   createdAt: number = 0;
+  sourceDeviceId: string = '';
 }
 
 export class CloudSyncEventPayload {
@@ -84,15 +105,98 @@ export class CloudSyncPeriodSlotPayload {
   endTime: string = '08:45';
 }
 
+export class CloudSyncScheduleItemPayload {
+  id: string = '';
+  name: string = '';
+  teacher: string = '';
+  location: string = '';
+  weekday: number = 1;
+  startPeriod: number = 1;
+  endPeriod: number = 2;
+  startWeek: number = 1;
+  endWeek: number = 20;
+  weekParity: number = 0;
+  startTime: string = '08:00';
+  endTime: string = '09:40';
+  term: number = 0;
+  customColor: string = '';
+  credit: number = 0;
+  note: string = '';
+}
+
+export class CloudSyncScheduleOverridePayload {
+  id: string = '';
+  type: number = 0;
+  date: string = '';
+  scheduleItemId: string = '';
+  targetWeekday: number = 0;
+  newStartPeriod: number = 0;
+  newEndPeriod: number = 0;
+  newLocation: string = '';
+  newTeacher: string = '';
+  note: string = '';
+}
+
+export class CloudSyncNamedTimetablePayload {
+  id: string = '';
+  name: string = '';
+  term: number = 0;
+  termStartDate: string = '';
+  totalWeeks: number = 20;
+  items: Object[] = [];
+  overrides: Object[] = [];
+}
+
 export class CloudSyncSchedulePayload {
   termStartDate: string = '';
   periods: CloudSyncPeriodSlotPayload[] = [];
   periodSchedules: Object[] = [];
+  totalWeeks: number | null = null;
+  activeTimetableId: string | null = null;
+  items: Object[] | null = null;
+  overrides: Object[] | null = null;
+  timetables: Object[] | null = null;
+}
+
+export class CloudSyncAppConfigPayload {
+  campusProfile: string = 'general';
+  yktBaseUrl: string = DEFAULT_YKT_BASE_URL;
+  universityId: number = 0;
+  term: number = 0;
+  termStartDate: string = '';
+  schoolOaUrl: string = '';
+  jwLoginUrl: string = '';
+  enableChaoxing: boolean = true;
+  enablePigai: boolean = true;
+  enableJwAcademic: boolean = true;
+  enableUtilityModule: boolean = false;
+  enableZcstCampusServices: boolean = false;
+  themeModeIndex: number = 2;
+  wallpaperOpacityPercent: number = 40;
+  listGroupModeIndex: number = 0;
+  listSortModeIndex: number = 0;
+  autoRefreshMinutes: number = 30;
+  classReminderMinutes: number = 15;
+  notifyOnNewHomework: boolean = true;
+  notifyDueSoon: boolean = true;
+  dueSoonMinutes: number = 60;
+  notifyOverdueDaily: boolean = true;
+  overdueDailyTime: string = '08:00';
+  electricityAccount: string = '';
+  electricityLowThreshold: number = 20;
+  updateSource: string = 'auto';
+}
+
+export class CloudSyncOverviewCardsPayload {
+  cards: Object[] = [];
+  widgetMiniCards: string[] | null = null;
+  appConfig: Record<string, Object | null> | null = null;
 }
 
 export class CloudSyncScope {
   manualTodos: boolean = true;
   periodSchedules: boolean = true;
+  appConfig: boolean = true;
 }
 
 export class CloudSyncPendingEntry {
@@ -104,6 +208,7 @@ export class CloudSyncPendingEntry {
   manualTodo: CloudSyncManualTodoPayload | null = null;
   flagEnabled: boolean | null = null;
   schedule: CloudSyncSchedulePayload | null = null;
+  overviewCards: CloudSyncOverviewCardsPayload | null = null;
 }
 
 export class CloudSyncLocalState {
@@ -173,6 +278,15 @@ export class CloudSyncOutcome {
   scheduleChanged: boolean = false;
   pulledTermStartDate: string | null = null;
   pulledPeriods: PeriodSlot[] | null = null;
+  pulledPeriodSchedules: PeriodScheduleProfile[] | null = null;
+  remoteIncludedScheduleCourses: boolean = false;
+  pulledScheduleItems: ScheduleItem[] | null = null;
+  pulledScheduleOverrides: ScheduleOverride[] | null = null;
+  pulledTotalWeeks: number | null = null;
+  pulledActiveTimetableId: string | null = null;
+  pulledTimetables: NamedTimetable[] | null = null;
+  appConfigChanged: boolean = false;
+  pulledAppConfig: Record<string, Object | null> | null = null;
   pushedCount: number = 0;
   pulledCount: number = 0;
   serverRev: number = 0;
@@ -231,11 +345,44 @@ function copyPendingRecord(src: Record<string, CloudSyncPendingEntry>): Record<s
         }
       }
       sp.periodSchedules = Array.isArray(raw.schedule.periodSchedules) ? raw.schedule.periodSchedules : [];
+      sp.totalWeeks = typeof raw.schedule.totalWeeks === 'number' && Number.isFinite(raw.schedule.totalWeeks)
+        ? Math.floor(raw.schedule.totalWeeks) : null;
+      sp.activeTimetableId = typeof raw.schedule.activeTimetableId === 'string'
+        ? raw.schedule.activeTimetableId : null;
+      sp.items = Array.isArray(raw.schedule.items) ? raw.schedule.items.slice(0, 400) : null;
+      sp.overrides = Array.isArray(raw.schedule.overrides) ? raw.schedule.overrides.slice(0, 200) : null;
+      sp.timetables = Array.isArray(raw.schedule.timetables) ? raw.schedule.timetables.slice(0, 12) : null;
       entry.schedule = sp;
+    }
+    if (raw.overviewCards && typeof raw.overviewCards === 'object') {
+      const ov = new CloudSyncOverviewCardsPayload();
+      ov.cards = Array.isArray(raw.overviewCards.cards) ? raw.overviewCards.cards : [];
+      if (Array.isArray(raw.overviewCards.widgetMiniCards)) {
+        const mini: string[] = [];
+        for (const w of raw.overviewCards.widgetMiniCards) {
+          if (typeof w === 'string') {
+            mini.push(w);
+          }
+        }
+        ov.widgetMiniCards = mini;
+      }
+      if (raw.overviewCards.appConfig !== null && raw.overviewCards.appConfig !== undefined &&
+        typeof raw.overviewCards.appConfig === 'object' && !Array.isArray(raw.overviewCards.appConfig)) {
+        ov.appConfig = copyObjectRecord(raw.overviewCards.appConfig as Record<string, Object | null>);
+      }
+      entry.overviewCards = ov;
     }
     if (entry.kind.length > 0 && entry.id.length > 0) {
       out[key] = entry;
     }
+  }
+  return out;
+}
+
+function copyObjectRecord(src: Record<string, Object | null>): Record<string, Object | null> {
+  const out: Record<string, Object | null> = {};
+  for (const k of Object.keys(src)) {
+    out[k] = src[k];
   }
   return out;
 }
@@ -404,7 +551,72 @@ export function recordLocalFlag(state: CloudSyncLocalState, bucket: string, targ
   state.pending[key] = entry;
 }
 
-export function scheduleToSyncPayload(termStartDate: string, periods: PeriodSlot[]): CloudSyncSchedulePayload {
+function serializeScheduleItemPayload(item: ScheduleItem): CloudSyncScheduleItemPayload {
+  const dto = new CloudSyncScheduleItemPayload();
+  dto.id = item.id ?? '';
+  dto.name = item.name ?? '';
+  dto.teacher = item.teacher ?? '';
+  dto.location = item.location ?? '';
+  dto.weekday = typeof item.weekday === 'number' && Number.isFinite(item.weekday) ? Math.floor(item.weekday) : 1;
+  dto.startPeriod = typeof item.startPeriod === 'number' && Number.isFinite(item.startPeriod)
+    ? Math.floor(item.startPeriod) : 1;
+  dto.endPeriod = typeof item.endPeriod === 'number' && Number.isFinite(item.endPeriod)
+    ? Math.floor(item.endPeriod) : 2;
+  dto.startWeek = typeof item.startWeek === 'number' && Number.isFinite(item.startWeek)
+    ? Math.floor(item.startWeek) : 1;
+  dto.endWeek = typeof item.endWeek === 'number' && Number.isFinite(item.endWeek)
+    ? Math.floor(item.endWeek) : 20;
+  dto.weekParity = typeof item.weekParity === 'number' && Number.isFinite(item.weekParity)
+    ? Math.floor(item.weekParity) : 0;
+  dto.startTime = item.startTime ?? '08:00';
+  dto.endTime = item.endTime ?? '09:40';
+  dto.term = typeof item.term === 'number' && Number.isFinite(item.term) ? Math.floor(item.term) : 0;
+  dto.customColor = typeof item.customColor === 'string' ? item.customColor : '';
+  dto.credit = typeof item.credit === 'number' && Number.isFinite(item.credit) ? item.credit : 0;
+  dto.note = typeof item.note === 'string' ? item.note : '';
+  return dto;
+}
+
+function serializeScheduleOverridePayload(ov: ScheduleOverride): CloudSyncScheduleOverridePayload {
+  const dto = new CloudSyncScheduleOverridePayload();
+  dto.id = ov.id ?? '';
+  dto.type = typeof ov.type === 'number' && Number.isFinite(ov.type) ? Math.floor(ov.type) : 0;
+  dto.date = ov.date ?? '';
+  dto.scheduleItemId = ov.scheduleItemId ?? '';
+  dto.targetWeekday = typeof ov.targetWeekday === 'number' && Number.isFinite(ov.targetWeekday)
+    ? Math.floor(ov.targetWeekday) : 0;
+  dto.newStartPeriod = typeof ov.newStartPeriod === 'number' && Number.isFinite(ov.newStartPeriod)
+    ? Math.floor(ov.newStartPeriod) : 0;
+  dto.newEndPeriod = typeof ov.newEndPeriod === 'number' && Number.isFinite(ov.newEndPeriod)
+    ? Math.floor(ov.newEndPeriod) : 0;
+  dto.newLocation = ov.newLocation ?? '';
+  dto.newTeacher = ov.newTeacher ?? '';
+  dto.note = ov.note ?? '';
+  return dto;
+}
+
+function serializeNamedTimetablePayload(tt: NamedTimetable): CloudSyncNamedTimetablePayload {
+  const dto = new CloudSyncNamedTimetablePayload();
+  dto.id = tt.id ?? '';
+  dto.name = tt.name ?? '';
+  dto.term = typeof tt.term === 'number' && Number.isFinite(tt.term) ? Math.floor(tt.term) : 0;
+  dto.termStartDate = tt.termStartDate ?? '';
+  dto.totalWeeks = typeof tt.totalWeeks === 'number' && Number.isFinite(tt.totalWeeks) && tt.totalWeeks > 0
+    ? Math.floor(tt.totalWeeks) : 20;
+  dto.items = Array.isArray(tt.items)
+    ? tt.items.slice(0, 400).map((item: ScheduleItem): Object => serializeScheduleItemPayload(item))
+    : [];
+  dto.overrides = Array.isArray(tt.overrides)
+    ? tt.overrides.slice(0, 200).map((ov: ScheduleOverride): Object => serializeScheduleOverridePayload(ov))
+    : [];
+  return dto;
+}
+
+export function scheduleToSyncPayload(
+  termStartDate: string,
+  periods: PeriodSlot[],
+  scheduleFile?: ScheduleFile
+): CloudSyncSchedulePayload {
   const payload = new CloudSyncSchedulePayload();
   payload.termStartDate = termStartDate.trim();
   payload.periods = periods.map((slot: PeriodSlot): CloudSyncPeriodSlotPayload => {
@@ -414,21 +626,360 @@ export function scheduleToSyncPayload(termStartDate: string, periods: PeriodSlot
     dto.endTime = slot.endTime;
     return dto;
   });
-  // 留空 periodSchedules：让桌面/Android 端把默认节次合并进 periodSchedules[0] 并保留额外错峰方案
+  // 留空 periodSchedules：让桌面/Android 端把默认节次合并进 periodSchedules[0] 并保留额外错峰方案；若本机已配置条件则透传
   payload.periodSchedules = [];
+  if (scheduleFile !== undefined) {
+    if (Array.isArray(scheduleFile.periodSchedules) && scheduleFile.periodSchedules.length > 0) {
+      payload.periodSchedules = scheduleFile.periodSchedules.slice(0, 12).map((ps: PeriodScheduleProfile): Object => {
+        const dto = new PeriodScheduleProfile();
+        dto.id = ps.id;
+        dto.name = ps.name;
+        dto.activeWeeks = ps.activeWeeks;
+        dto.activeWeekdays = ps.activeWeekdays;
+        dto.locationKeywords = ps.locationKeywords;
+        dto.periods = ps.periods.map((slot: PeriodSlot): PeriodSlot => PeriodSlot.from(slot));
+        return dto;
+      });
+    }
+    payload.activeTimetableId = typeof scheduleFile.activeTimetableId === 'string'
+      ? scheduleFile.activeTimetableId : '';
+    const activeTt = Array.isArray(scheduleFile.timetables)
+      ? scheduleFile.timetables.find((t: NamedTimetable) => t.id === scheduleFile.activeTimetableId)
+      : undefined;
+    payload.totalWeeks = activeTt && activeTt.totalWeeks > 0 ? Math.floor(activeTt.totalWeeks) : 20;
+    payload.items = Array.isArray(scheduleFile.items)
+      ? scheduleFile.items.slice(0, 400).map((item: ScheduleItem): Object => serializeScheduleItemPayload(item))
+      : [];
+    payload.overrides = Array.isArray(scheduleFile.overrides)
+      ? scheduleFile.overrides.slice(0, 200).map((ov: ScheduleOverride): Object => serializeScheduleOverridePayload(ov))
+      : [];
+    payload.timetables = Array.isArray(scheduleFile.timetables)
+      ? scheduleFile.timetables.slice(0, 12).map((tt: NamedTimetable): Object => serializeNamedTimetablePayload(tt))
+      : [];
+  }
   return payload;
 }
 
-export function recordScheduleUpsert(state: CloudSyncLocalState, termStartDate: string,
-  periods: PeriodSlot[], nowMs: number = Date.now()): void {
+export function recordScheduleUpsert(
+  state: CloudSyncLocalState,
+  termStartDate: string,
+  periods: PeriodSlot[],
+  scheduleOrNow?: ScheduleFile | number,
+  nowMs: number = Date.now()
+): void {
+  let scheduleFile: ScheduleFile | undefined = undefined;
+  let ts = nowMs;
+  if (typeof scheduleOrNow === 'number') {
+    ts = scheduleOrNow;
+  } else if (scheduleOrNow !== undefined) {
+    scheduleFile = scheduleOrNow;
+  }
   const key = cloudSyncRecordKey(KIND_SCHEDULE, SCHEDULE_RECORD_ID);
   const entry = new CloudSyncPendingEntry();
   entry.kind = KIND_SCHEDULE;
   entry.id = SCHEDULE_RECORD_ID;
   entry.baseRev = state.recordRevs[key] ?? 0;
+  entry.updatedAtMs = Math.floor(ts);
+  entry.deleted = false;
+  entry.schedule = scheduleToSyncPayload(termStartDate, periods, scheduleFile);
+  state.pending[key] = entry;
+}
+
+export function buildAppConfigSnapshot(settings: AppSettings): CloudSyncAppConfigPayload {
+  const cfg = new CloudSyncAppConfigPayload();
+  cfg.campusProfile = settings.campusProfile === 'zcst' ? 'zcst' : 'general';
+  cfg.yktBaseUrl = normalizeYktBaseUrl(settings.yktBaseUrl);
+  cfg.universityId = typeof settings.universityId === 'number' && Number.isFinite(settings.universityId) && settings.universityId >= 0
+    ? Math.floor(settings.universityId) : 0;
+  cfg.term = typeof settings.term === 'number' && Number.isFinite(settings.term) && settings.term >= 0
+    ? Math.floor(settings.term) : 0;
+  cfg.termStartDate = typeof settings.termStartDate === 'string' ? settings.termStartDate.trim() : '';
+  cfg.schoolOaUrl = typeof settings.schoolOaUrl === 'string' ? settings.schoolOaUrl.trim() : '';
+  cfg.jwLoginUrl = typeof settings.jwUrl === 'string' ? settings.jwUrl.trim() : '';
+  cfg.enableChaoxing = settings.enableChaoxing;
+  cfg.enablePigai = settings.enablePigai;
+  cfg.enableJwAcademic = settings.enableJwAcademic;
+  cfg.enableUtilityModule = settings.enableUtilityModule;
+  cfg.enableZcstCampusServices = settings.enableZcstCampusServices;
+  cfg.themeModeIndex = typeof settings.themeModeIndex === 'number' && Number.isFinite(settings.themeModeIndex)
+    ? Math.max(0, Math.min(2, Math.floor(settings.themeModeIndex))) : 2;
+  cfg.wallpaperOpacityPercent = typeof settings.wallpaperTransparency === 'number' && Number.isFinite(settings.wallpaperTransparency)
+    ? Math.max(0, Math.min(100, Math.round(settings.wallpaperTransparency))) : 40;
+  cfg.listGroupModeIndex = typeof settings.listGroupModeIndex === 'number' && Number.isFinite(settings.listGroupModeIndex)
+    ? Math.max(0, Math.floor(settings.listGroupModeIndex)) : 0;
+  cfg.listSortModeIndex = typeof settings.listSortModeIndex === 'number' && Number.isFinite(settings.listSortModeIndex)
+    ? Math.max(0, Math.floor(settings.listSortModeIndex)) : 0;
+  cfg.autoRefreshMinutes = typeof settings.autoRefreshMinutes === 'number' && Number.isFinite(settings.autoRefreshMinutes)
+    ? Math.max(0, Math.round(settings.autoRefreshMinutes)) : 30;
+  cfg.classReminderMinutes = typeof settings.classReminderMinutes === 'number' && Number.isFinite(settings.classReminderMinutes)
+    ? Math.max(0, Math.min(120, Math.round(settings.classReminderMinutes))) : 15;
+  cfg.notifyOnNewHomework = settings.notifyOnNewHomework;
+  cfg.notifyDueSoon = settings.notifyDueSoon;
+  cfg.dueSoonMinutes = typeof settings.dueSoonMinutes === 'number' && Number.isFinite(settings.dueSoonMinutes)
+    ? Math.max(5, Math.min(1440, Math.round(settings.dueSoonMinutes))) : 60;
+  cfg.notifyOverdueDaily = settings.notifyOverdue;
+  cfg.overdueDailyTime = typeof settings.overdueDigestTime === 'string' ? settings.overdueDigestTime.trim() : '08:00';
+  cfg.electricityAccount = typeof settings.electricityAccount === 'string' ? settings.electricityAccount.trim() : '';
+  cfg.electricityLowThreshold = typeof settings.electricityLowBalanceThreshold === 'number' &&
+    Number.isFinite(settings.electricityLowBalanceThreshold)
+    ? Math.max(0, Math.min(100000, settings.electricityLowBalanceThreshold)) : 20;
+  cfg.updateSource = normalizeUpdateSource(settings.updateSource);
+  return cfg;
+}
+
+function appConfigSnapshotToRecord(cfg: CloudSyncAppConfigPayload): Record<string, Object | null> {
+  const out: Record<string, Object | null> = {};
+  out['campusProfile'] = cfg.campusProfile;
+  out['yktBaseUrl'] = cfg.yktBaseUrl;
+  out['universityId'] = cfg.universityId;
+  out['term'] = cfg.term;
+  out['termStartDate'] = cfg.termStartDate;
+  out['schoolOaUrl'] = cfg.schoolOaUrl;
+  out['jwLoginUrl'] = cfg.jwLoginUrl;
+  out['enableChaoxing'] = cfg.enableChaoxing;
+  out['enablePigai'] = cfg.enablePigai;
+  out['enableJwAcademic'] = cfg.enableJwAcademic;
+  out['enableUtilityModule'] = cfg.enableUtilityModule;
+  out['enableZcstCampusServices'] = cfg.enableZcstCampusServices;
+  out['themeModeIndex'] = cfg.themeModeIndex;
+  out['wallpaperOpacityPercent'] = cfg.wallpaperOpacityPercent;
+  out['listGroupModeIndex'] = cfg.listGroupModeIndex;
+  out['listSortModeIndex'] = cfg.listSortModeIndex;
+  out['autoRefreshMinutes'] = cfg.autoRefreshMinutes;
+  out['classReminderMinutes'] = cfg.classReminderMinutes;
+  out['notifyOnNewHomework'] = cfg.notifyOnNewHomework;
+  out['notifyDueSoon'] = cfg.notifyDueSoon;
+  out['dueSoonMinutes'] = cfg.dueSoonMinutes;
+  out['notifyOverdueDaily'] = cfg.notifyOverdueDaily;
+  out['overdueDailyTime'] = cfg.overdueDailyTime;
+  out['electricityAccount'] = cfg.electricityAccount;
+  out['electricityLowThreshold'] = cfg.electricityLowThreshold;
+  out['updateSource'] = cfg.updateSource;
+  return out;
+}
+
+export function applyAppConfigSnapshot(target: AppSettings, cfg: Record<string, Object | null>): boolean {
+  let changed = false;
+
+  const rawProfile = cfg['campusProfile'];
+  if (typeof rawProfile === 'string') {
+    const p = rawProfile.trim().toLowerCase();
+    if ((p === 'general' || p === 'zcst') && target.campusProfile !== p) {
+      target.campusProfile = p;
+      changed = true;
+    }
+  }
+
+  const rawYkt = cfg['yktBaseUrl'];
+  if (typeof rawYkt === 'string' && isValidYktBaseUrl(rawYkt)) {
+    const normalizedYkt = normalizeYktBaseUrl(rawYkt);
+    if (target.yktBaseUrl !== normalizedYkt) {
+      target.yktBaseUrl = normalizedYkt;
+      changed = true;
+    }
+  }
+
+  const rawUni = cfg['universityId'];
+  if (typeof rawUni === 'number' && Number.isFinite(rawUni) && rawUni >= 0) {
+    const nextUni = Math.floor(rawUni);
+    if (target.universityId !== nextUni) {
+      target.universityId = nextUni;
+      changed = true;
+    }
+  }
+
+  const rawTerm = cfg['term'];
+  if (typeof rawTerm === 'number' && Number.isFinite(rawTerm) && rawTerm >= 0) {
+    const nextTerm = Math.floor(rawTerm);
+    if (target.term !== nextTerm) {
+      target.term = nextTerm;
+      changed = true;
+    }
+  }
+
+  const rawStartDate = cfg['termStartDate'];
+  if (typeof rawStartDate === 'string') {
+    const trimmedDate = rawStartDate.trim();
+    if ((trimmedDate.length === 0 || /^\d{4}-\d{2}-\d{2}$/.test(trimmedDate)) && target.termStartDate !== trimmedDate) {
+      target.termStartDate = trimmedDate;
+      changed = true;
+    }
+  }
+
+  const rawOa = cfg['schoolOaUrl'];
+  if (typeof rawOa === 'string') {
+    const trimmedOa = rawOa.trim();
+    if ((trimmedOa.length === 0 || isValidJwUrl(trimmedOa)) && target.schoolOaUrl !== trimmedOa) {
+      target.schoolOaUrl = trimmedOa;
+      changed = true;
+    }
+  }
+
+  const rawJw = cfg['jwLoginUrl'];
+  if (typeof rawJw === 'string') {
+    const trimmedJw = rawJw.trim();
+    if ((trimmedJw.length === 0 || isValidJwUrl(trimmedJw)) && target.jwUrl !== trimmedJw) {
+      target.jwUrl = trimmedJw;
+      changed = true;
+    }
+  }
+
+  if (typeof cfg['enableChaoxing'] === 'boolean' && target.enableChaoxing !== (cfg['enableChaoxing'] as boolean)) {
+    target.enableChaoxing = cfg['enableChaoxing'] as boolean;
+    changed = true;
+  }
+  if (typeof cfg['enablePigai'] === 'boolean' && target.enablePigai !== (cfg['enablePigai'] as boolean)) {
+    target.enablePigai = cfg['enablePigai'] as boolean;
+    changed = true;
+  }
+  if (typeof cfg['enableJwAcademic'] === 'boolean' && target.enableJwAcademic !== (cfg['enableJwAcademic'] as boolean)) {
+    target.enableJwAcademic = cfg['enableJwAcademic'] as boolean;
+    changed = true;
+  }
+  if (typeof cfg['enableUtilityModule'] === 'boolean' && target.enableUtilityModule !== (cfg['enableUtilityModule'] as boolean)) {
+    target.enableUtilityModule = cfg['enableUtilityModule'] as boolean;
+    changed = true;
+  }
+  if (typeof cfg['enableZcstCampusServices'] === 'boolean' &&
+    target.enableZcstCampusServices !== (cfg['enableZcstCampusServices'] as boolean)) {
+    target.enableZcstCampusServices = cfg['enableZcstCampusServices'] as boolean;
+    changed = true;
+  }
+
+  const rawTheme = cfg['themeModeIndex'];
+  if (typeof rawTheme === 'number' && Number.isFinite(rawTheme)) {
+    const nextTheme = Math.max(0, Math.min(2, Math.floor(rawTheme)));
+    if (target.themeModeIndex !== nextTheme) {
+      target.themeModeIndex = nextTheme;
+      changed = true;
+    }
+  }
+
+  const rawOpacity = cfg['wallpaperOpacityPercent'];
+  if (typeof rawOpacity === 'number' && Number.isFinite(rawOpacity)) {
+    const nextOpacity = Math.max(0, Math.min(100, Math.round(rawOpacity)));
+    if (target.wallpaperTransparency !== nextOpacity) {
+      target.wallpaperTransparency = nextOpacity;
+      changed = true;
+    }
+  }
+
+  const rawGroup = cfg['listGroupModeIndex'];
+  if (typeof rawGroup === 'number' && Number.isFinite(rawGroup) && rawGroup >= 0) {
+    const nextGroup = Math.floor(rawGroup);
+    if (target.listGroupModeIndex !== nextGroup) {
+      target.listGroupModeIndex = nextGroup;
+      changed = true;
+    }
+  }
+
+  const rawSort = cfg['listSortModeIndex'];
+  if (typeof rawSort === 'number' && Number.isFinite(rawSort) && rawSort >= 0) {
+    const nextSort = Math.floor(rawSort);
+    if (target.listSortModeIndex !== nextSort) {
+      target.listSortModeIndex = nextSort;
+      changed = true;
+    }
+  }
+
+  const rawRefresh = cfg['autoRefreshMinutes'];
+  if (typeof rawRefresh === 'number' && Number.isFinite(rawRefresh) && rawRefresh >= 0) {
+    const nextRefresh = Math.round(rawRefresh);
+    if (target.autoRefreshMinutes !== nextRefresh) {
+      target.autoRefreshMinutes = nextRefresh;
+      changed = true;
+    }
+  }
+
+  const rawClassRem = cfg['classReminderMinutes'];
+  if (typeof rawClassRem === 'number' && Number.isFinite(rawClassRem) && rawClassRem >= 0) {
+    const nextClassRem = Math.max(0, Math.min(120, Math.round(rawClassRem)));
+    if (target.classReminderMinutes !== nextClassRem) {
+      target.classReminderMinutes = nextClassRem;
+      changed = true;
+    }
+  }
+
+  if (typeof cfg['notifyOnNewHomework'] === 'boolean' &&
+    target.notifyOnNewHomework !== (cfg['notifyOnNewHomework'] as boolean)) {
+    target.notifyOnNewHomework = cfg['notifyOnNewHomework'] as boolean;
+    changed = true;
+  }
+  if (typeof cfg['notifyDueSoon'] === 'boolean' &&
+    target.notifyDueSoon !== (cfg['notifyDueSoon'] as boolean)) {
+    target.notifyDueSoon = cfg['notifyDueSoon'] as boolean;
+    changed = true;
+  }
+
+  const rawDueSoon = cfg['dueSoonMinutes'];
+  if (typeof rawDueSoon === 'number' && Number.isFinite(rawDueSoon) && rawDueSoon >= 5) {
+    const nextDueSoon = Math.max(5, Math.min(1440, Math.round(rawDueSoon)));
+    if (target.dueSoonMinutes !== nextDueSoon) {
+      target.dueSoonMinutes = nextDueSoon;
+      changed = true;
+    }
+  }
+
+  if (typeof cfg['notifyOverdueDaily'] === 'boolean' &&
+    target.notifyOverdue !== (cfg['notifyOverdueDaily'] as boolean)) {
+    target.notifyOverdue = cfg['notifyOverdueDaily'] as boolean;
+    changed = true;
+  }
+
+  const rawDigest = cfg['overdueDailyTime'];
+  if (typeof rawDigest === 'string') {
+    const trimmedDigest = rawDigest.trim();
+    if (/^\d{2}:\d{2}$/.test(trimmedDigest) && target.overdueDigestTime !== trimmedDigest) {
+      target.overdueDigestTime = trimmedDigest;
+      changed = true;
+    }
+  }
+
+  const rawElecAcc = cfg['electricityAccount'];
+  if (typeof rawElecAcc === 'string') {
+    const trimmedElec = rawElecAcc.trim();
+    if (target.electricityAccount !== trimmedElec) {
+      target.electricityAccount = trimmedElec;
+      changed = true;
+    }
+  }
+
+  const rawElecThresh = cfg['electricityLowThreshold'];
+  if (typeof rawElecThresh === 'number' && Number.isFinite(rawElecThresh) && rawElecThresh >= 0) {
+    const nextThresh = Math.max(0, Math.min(100000, rawElecThresh));
+    if (target.electricityLowBalanceThreshold !== nextThresh) {
+      target.electricityLowBalanceThreshold = nextThresh;
+      changed = true;
+    }
+  }
+
+  const rawUpdateSource = cfg['updateSource'];
+  if (typeof rawUpdateSource === 'string') {
+    const nextUpdateSource = normalizeUpdateSource(rawUpdateSource);
+    if (target.updateSource !== nextUpdateSource) {
+      target.updateSource = nextUpdateSource;
+      changed = true;
+    }
+  }
+
+  // 刻意忽略 cloudPushEnabled：每台设备的云推送开关相互独立，绝不跨端覆盖本机设置
+  return changed;
+}
+
+export function recordAppConfigUpsert(state: CloudSyncLocalState, settings: AppSettings,
+  nowMs: number = Date.now()): void {
+  const key = cloudSyncRecordKey(KIND_OVERVIEW_CARDS, OVERVIEW_CARDS_RECORD_ID);
+  const entry = new CloudSyncPendingEntry();
+  entry.kind = KIND_OVERVIEW_CARDS;
+  entry.id = OVERVIEW_CARDS_RECORD_ID;
+  entry.baseRev = state.recordRevs[key] ?? 0;
   entry.updatedAtMs = Math.floor(nowMs);
   entry.deleted = false;
-  entry.schedule = scheduleToSyncPayload(termStartDate, periods);
+  const ov = new CloudSyncOverviewCardsPayload();
+  ov.cards = [];
+  ov.widgetMiniCards = null;
+  ov.appConfig = appConfigSnapshotToRecord(buildAppConfigSnapshot(settings));
+  entry.overviewCards = ov;
   state.pending[key] = entry;
 }
 
@@ -460,12 +1011,16 @@ function isKindAllowed(kind: string, scope: CloudSyncScope): boolean {
   if (kind === KIND_SCHEDULE) {
     return scope.periodSchedules;
   }
+  if (kind === KIND_OVERVIEW_CARDS) {
+    return scope.appConfig;
+  }
   return false;
 }
 
 export function seedInitialPending(state: CloudSyncLocalState, manualTodos: TodoItem[],
   localState: LocalState, nowMs: number = Date.now(),
-  termStartDate: string = '', periods: PeriodSlot[] = [], scope: CloudSyncScope = new CloudSyncScope()): void {
+  termStartDate: string = '', periods: PeriodSlot[] = [], scope: CloudSyncScope = new CloudSyncScope(),
+  scheduleFile?: ScheduleFile): void {
   const ts = Math.floor(nowMs);
   if (scope.manualTodos) {
     for (const item of manualTodos) {
@@ -491,7 +1046,9 @@ export function seedInitialPending(state: CloudSyncLocalState, manualTodos: Todo
     seedBucket(state, 'myday', localState.inMyDay, ts);
   }
 
-  if (scope.periodSchedules && (periods.length > 0 || termStartDate.trim().length > 0)) {
+  if (scope.periodSchedules && (periods.length > 0 || termStartDate.trim().length > 0 ||
+    (scheduleFile !== undefined && (scheduleFile.items.length > 0 || scheduleFile.overrides.length > 0 ||
+      scheduleFile.timetables.length > 0)))) {
     const skey = cloudSyncRecordKey(KIND_SCHEDULE, SCHEDULE_RECORD_ID);
     if (state.pending[skey] === undefined) {
       const entry = new CloudSyncPendingEntry();
@@ -500,7 +1057,7 @@ export function seedInitialPending(state: CloudSyncLocalState, manualTodos: Todo
       entry.baseRev = 0;
       entry.updatedAtMs = ts;
       entry.deleted = false;
-      entry.schedule = scheduleToSyncPayload(termStartDate, periods);
+      entry.schedule = scheduleToSyncPayload(termStartDate, periods, scheduleFile);
       state.pending[skey] = entry;
     }
   }
@@ -539,6 +1096,8 @@ export function buildSyncRequest(state: CloudSyncLocalState,
         wire.payload = flagPayload;
       } else if (entry.kind === KIND_SCHEDULE && entry.schedule !== null) {
         wire.payload = entry.schedule;
+      } else if (entry.kind === KIND_OVERVIEW_CARDS && entry.overviewCards !== null) {
+        wire.payload = entry.overviewCards;
       }
     }
     req.changes.push(wire);
@@ -706,6 +1265,141 @@ function parseRemoteScheduleSlots(rawSlots: Object | null): PeriodSlot[] {
   return result;
 }
 
+function parseRemoteScheduleItems(rawItems: Object[]): ScheduleItem[] {
+  const result: ScheduleItem[] = [];
+  for (const entry of rawItems.slice(0, 400)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const obj = entry as Record<string, Object | null>;
+    const id = readStringField(obj, 'id').trim();
+    const name = readStringField(obj, 'name').trim();
+    if (id.length === 0 || name.length === 0) {
+      continue;
+    }
+    const item = new ScheduleItem();
+    item.id = id;
+    item.name = name;
+    item.teacher = readStringField(obj, 'teacher');
+    item.location = readStringField(obj, 'location');
+    const wd = obj['weekday'];
+    item.weekday = typeof wd === 'number' && Number.isFinite(wd)
+      ? Math.max(1, Math.min(7, Math.floor(wd))) : 1;
+    const sp = obj['startPeriod'];
+    item.startPeriod = typeof sp === 'number' && Number.isFinite(sp)
+      ? Math.max(1, Math.min(20, Math.floor(sp))) : 1;
+    const ep = obj['endPeriod'];
+    item.endPeriod = typeof ep === 'number' && Number.isFinite(ep)
+      ? Math.max(item.startPeriod, Math.min(20, Math.floor(ep))) : item.startPeriod;
+    const sw = obj['startWeek'];
+    item.startWeek = typeof sw === 'number' && Number.isFinite(sw)
+      ? Math.max(1, Math.min(60, Math.floor(sw))) : 1;
+    const ew = obj['endWeek'];
+    item.endWeek = typeof ew === 'number' && Number.isFinite(ew)
+      ? Math.max(item.startWeek, Math.min(60, Math.floor(ew))) : Math.max(item.startWeek, 20);
+    const wp = obj['weekParity'];
+    const parityNum = typeof wp === 'number' && Number.isFinite(wp) ? Math.floor(wp) : 0;
+    item.weekParity = parityNum === 1 ? WeekParity.Odd : (parityNum === 2 ? WeekParity.Even : WeekParity.Every);
+    const st = readStringField(obj, 'startTime').trim();
+    item.startTime = /^\d{2}:\d{2}$/.test(st) ? st : '08:00';
+    const et = readStringField(obj, 'endTime').trim();
+    item.endTime = /^\d{2}:\d{2}$/.test(et) ? et : '09:40';
+    const termVal = obj['term'];
+    item.term = typeof termVal === 'number' && Number.isFinite(termVal) && termVal >= 0 ? Math.floor(termVal) : 0;
+    item.customColor = readStringField(obj, 'customColor');
+    const creditVal = obj['credit'];
+    item.credit = typeof creditVal === 'number' && Number.isFinite(creditVal) && creditVal >= 0 ? creditVal : 0;
+    item.note = readStringField(obj, 'note');
+    result.push(item);
+  }
+  return result;
+}
+
+function parseRemoteScheduleOverrides(rawOverrides: Object[]): ScheduleOverride[] {
+  const result: ScheduleOverride[] = [];
+  for (const entry of rawOverrides.slice(0, 200)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const obj = entry as Record<string, Object | null>;
+    const id = readStringField(obj, 'id').trim();
+    if (id.length === 0) {
+      continue;
+    }
+    const ov = new ScheduleOverride();
+    ov.id = id;
+    const typeVal = obj['type'];
+    const typeNum = typeof typeVal === 'number' && Number.isFinite(typeVal) ? Math.floor(typeVal) : 0;
+    ov.type = typeNum === 1 ? ScheduleOverrideType.ModifyCourse
+      : (typeNum === 2 ? ScheduleOverrideType.SwapWeekday : ScheduleOverrideType.CancelCourse);
+    ov.date = readStringField(obj, 'date');
+    ov.scheduleItemId = readStringField(obj, 'scheduleItemId');
+    const tw = obj['targetWeekday'];
+    ov.targetWeekday = typeof tw === 'number' && Number.isFinite(tw) ? Math.floor(tw) : 0;
+    const nsp = obj['newStartPeriod'];
+    ov.newStartPeriod = typeof nsp === 'number' && Number.isFinite(nsp) ? Math.floor(nsp) : 0;
+    const nep = obj['newEndPeriod'];
+    ov.newEndPeriod = typeof nep === 'number' && Number.isFinite(nep) ? Math.floor(nep) : 0;
+    ov.newLocation = readStringField(obj, 'newLocation');
+    ov.newTeacher = readStringField(obj, 'newTeacher');
+    ov.note = readStringField(obj, 'note');
+    result.push(ov);
+  }
+  return result;
+}
+
+function parseRemoteNamedTimetables(rawTimetables: Object[]): NamedTimetable[] {
+  const result: NamedTimetable[] = [];
+  for (const entry of rawTimetables.slice(0, 12)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const obj = entry as Record<string, Object | null>;
+    const id = readStringField(obj, 'id').trim();
+    if (id.length === 0) {
+      continue;
+    }
+    const tt = new NamedTimetable();
+    tt.id = id;
+    tt.name = readStringField(obj, 'name');
+    const termVal = obj['term'];
+    tt.term = typeof termVal === 'number' && Number.isFinite(termVal) && termVal >= 0 ? Math.floor(termVal) : 0;
+    tt.termStartDate = readStringField(obj, 'termStartDate');
+    const twVal = obj['totalWeeks'];
+    tt.totalWeeks = typeof twVal === 'number' && Number.isFinite(twVal) && twVal > 0
+      ? Math.max(1, Math.min(60, Math.floor(twVal))) : 20;
+    tt.items = Array.isArray(obj['items']) ? parseRemoteScheduleItems(obj['items'] as Object[]) : [];
+    tt.overrides = Array.isArray(obj['overrides'])
+      ? parseRemoteScheduleOverrides(obj['overrides'] as Object[]) : [];
+    result.push(tt);
+  }
+  return result;
+}
+
+function parseRemotePeriodSchedules(rawProfiles: Object | null): PeriodScheduleProfile[] {
+  if (!Array.isArray(rawProfiles)) {
+    return [];
+  }
+  const result: PeriodScheduleProfile[] = [];
+  for (const entry of (rawProfiles as Object[]).slice(0, 12)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    const obj = entry as Record<string, Object | null>;
+    const profile = new PeriodScheduleProfile();
+    const id = readStringField(obj, 'id').trim();
+    const name = readStringField(obj, 'name').trim();
+    profile.id = id.length > 0 ? id : `profile-${result.length + 1}`;
+    profile.name = name.length > 0 ? name : '默认作息';
+    profile.activeWeeks = readStringField(obj, 'activeWeeks').trim();
+    profile.activeWeekdays = readStringField(obj, 'activeWeekdays').trim();
+    profile.locationKeywords = readStringField(obj, 'locationKeywords').trim();
+    profile.periods = parseRemoteScheduleSlots(obj['periods'] ?? null);
+    result.push(profile);
+  }
+  return result;
+}
+
 export function applySyncResponse(
   state: CloudSyncLocalState,
   sentTimestamps: Record<string, number>,
@@ -742,6 +1436,15 @@ export function applySyncResponse(
   let scheduleChanged = false;
   let pulledTermStartDate: string | null = null;
   let pulledPeriods: PeriodSlot[] | null = null;
+  let pulledPeriodSchedules: PeriodScheduleProfile[] | null = null;
+  let remoteIncludedScheduleCourses = false;
+  let pulledScheduleItems: ScheduleItem[] | null = null;
+  let pulledScheduleOverrides: ScheduleOverride[] | null = null;
+  let pulledTotalWeeks: number | null = null;
+  let pulledActiveTimetableId: string | null = null;
+  let pulledTimetables: NamedTimetable[] | null = null;
+  let appConfigChanged = false;
+  let pulledAppConfig: Record<string, Object | null> | null = null;
   let pulledCount = 0;
 
   for (const remote of response.changes) {
@@ -779,6 +1482,48 @@ export function applySyncResponse(
         pulledPeriods = slots;
         scheduleChanged = true;
       }
+      const remotePeriodProfiles = parseRemotePeriodSchedules(remote.payload['periodSchedules'] ?? null);
+      if (remotePeriodProfiles.length > 0) {
+        pulledPeriodSchedules = remotePeriodProfiles;
+        scheduleChanged = true;
+      }
+      const rawTotalWeeks = remote.payload['totalWeeks'];
+      if (typeof rawTotalWeeks === 'number' && Number.isFinite(rawTotalWeeks) && rawTotalWeeks > 0) {
+        pulledTotalWeeks = Math.max(1, Math.min(60, Math.floor(rawTotalWeeks)));
+        scheduleChanged = true;
+      }
+      const rawActiveTt = remote.payload['activeTimetableId'];
+      if (typeof rawActiveTt === 'string') {
+        pulledActiveTimetableId = rawActiveTt;
+        scheduleChanged = true;
+      }
+      const rawItems = remote.payload['items'];
+      const rawOverrides = remote.payload['overrides'];
+      const rawTimetables = remote.payload['timetables'];
+      const hasItemsArray = Array.isArray(rawItems);
+      const hasOverridesArray = Array.isArray(rawOverrides);
+      const hasTimetablesArray = Array.isArray(rawTimetables);
+      if (hasItemsArray || hasOverridesArray || hasTimetablesArray) {
+        remoteIncludedScheduleCourses = true;
+        scheduleChanged = true;
+        if (hasItemsArray) {
+          pulledScheduleItems = parseRemoteScheduleItems(rawItems as Object[]);
+        }
+        if (hasOverridesArray) {
+          pulledScheduleOverrides = parseRemoteScheduleOverrides(rawOverrides as Object[]);
+        }
+        if (hasTimetablesArray) {
+          pulledTimetables = parseRemoteNamedTimetables(rawTimetables as Object[]);
+        }
+      }
+    } else if (remote.kind === KIND_OVERVIEW_CARDS && remote.id === OVERVIEW_CARDS_RECORD_ID &&
+      !remote.deleted && remote.payload) {
+      const rawAppCfg = remote.payload['appConfig'];
+      if (rawAppCfg !== null && rawAppCfg !== undefined && typeof rawAppCfg === 'object' &&
+        !Array.isArray(rawAppCfg)) {
+        pulledAppConfig = copyObjectRecord(rawAppCfg as Record<string, Object | null>);
+        appConfigChanged = true;
+      }
     }
   }
 
@@ -795,6 +1540,15 @@ export function applySyncResponse(
   outcome.scheduleChanged = scheduleChanged;
   outcome.pulledTermStartDate = pulledTermStartDate;
   outcome.pulledPeriods = pulledPeriods;
+  outcome.pulledPeriodSchedules = pulledPeriodSchedules;
+  outcome.remoteIncludedScheduleCourses = remoteIncludedScheduleCourses;
+  outcome.pulledScheduleItems = pulledScheduleItems;
+  outcome.pulledScheduleOverrides = pulledScheduleOverrides;
+  outcome.pulledTotalWeeks = pulledTotalWeeks;
+  outcome.pulledActiveTimetableId = pulledActiveTimetableId;
+  outcome.pulledTimetables = pulledTimetables;
+  outcome.appConfigChanged = appConfigChanged;
+  outcome.pulledAppConfig = pulledAppConfig;
   outcome.pushedCount = pushedAccepted;
   outcome.pulledCount = pulledCount;
   outcome.serverRev = state.cursorRev;
@@ -911,6 +1665,8 @@ export function parseSseBuffer(
           }
         }
       }
+      const rootSourceDeviceId = readStringField(parsed, 'sourceDeviceId').trim() ||
+        readStringField(parsed, 'deviceId').trim();
       const rawItems = parsed['items'];
       if (Array.isArray(rawItems)) {
         for (const entry of rawItems as Object[]) {
@@ -925,6 +1681,8 @@ export function parseSseBuffer(
           item.kind = readStringField(obj, 'kind');
           item.title = readStringField(obj, 'title');
           item.body = readStringField(obj, 'body');
+          item.sourceDeviceId = readStringField(obj, 'sourceDeviceId').trim() ||
+            readStringField(obj, 'deviceId').trim() || rootSourceDeviceId;
           const rawCreated = obj['createdAt'];
           if (typeof rawCreated === 'number' && Number.isFinite(rawCreated)) {
             item.createdAt = Math.floor(rawCreated);

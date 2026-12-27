@@ -25,6 +25,7 @@ Module._load = function(name, ...args) {
 };
 const {
   CloudPushDevicePatch,
+  CloudPushExternalChannel,
   CloudPushRegistration,
   CloudPushService,
   hasCloudPushSource,
@@ -120,6 +121,29 @@ const {
   assert.strictEqual(patchBody.pushCategory, 'sse_only');
   assert.strictEqual(patchBody.pushProfile, 'debug');
   assert.strictEqual(patchBody.enableSseNotifications, true);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(patchBody, 'channels'), false);
+
+  const channelReg = new CloudPushRegistration();
+  channelReg.pushToken = 'token-3';
+  const ch = new CloudPushExternalChannel();
+  ch.type = 'ntfy';
+  ch.url = 'https://ntfy.sh/utodo-test';
+  ch.token = 'tk_123';
+  ch.name = '鸿蒙端 ntfy';
+  ch.enabled = true;
+  channelReg.channels = [ch];
+  await CloudPushService.register('https://push.example.com', 'device-ch', 'a'.repeat(32), channelReg);
+  const channelRegBody = JSON.parse(calls[calls.length - 1].options.extraData);
+  assert.strictEqual(channelRegBody.channels.length, 1);
+  assert.strictEqual(channelRegBody.channels[0].type, 'ntfy');
+  assert.strictEqual(channelRegBody.channels[0].url, 'https://ntfy.sh/utodo-test');
+  assert.strictEqual(channelRegBody.channels[0].token, 'tk_123');
+
+  const clearPatch = new CloudPushDevicePatch();
+  clearPatch.channels = [];
+  await CloudPushService.patchDeviceSettings('https://push.example.com', 'device-ch', 'a'.repeat(32), clearPatch);
+  const clearPatchBody = JSON.parse(calls[calls.length - 1].options.extraData);
+  assert.deepStrictEqual(clearPatchBody.channels, []);
   const pollNormal = await CloudPushService.poll('https://push.example.com', 'device-1', 'a'.repeat(32));
   assert.strictEqual(pollNormal.skipped, false);
   assert.strictEqual(pollNormal.pushError, '');

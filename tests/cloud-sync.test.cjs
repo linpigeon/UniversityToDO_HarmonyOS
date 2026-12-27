@@ -38,10 +38,21 @@ Module._load = function(name, ...args) {
   return original.call(this, name, ...args);
 };
 
-const { LocalState } = require('../entry/src/main/ets/model/AppSettings.ets');
+const { AppSettings, LocalState, normalizeUpdateSource } = require('../entry/src/main/ets/model/AppSettings.ets');
+const {
+  NamedTimetable,
+  PeriodSlot,
+  ScheduleFile,
+  ScheduleItem,
+  ScheduleOverride,
+  ScheduleOverrideType,
+  WeekParity
+} = require('../entry/src/main/ets/model/Schedule.ets');
 const { TodoItem, TodoKind, TodoPriority } = require('../entry/src/main/ets/model/TodoItem.ets');
 const {
+  applyAppConfigSnapshot,
   applySyncResponse,
+  buildAppConfigSnapshot,
   buildCloudSyncPairingUri,
   buildSyncRequest,
   CloudSyncLocalState,
@@ -49,9 +60,11 @@ const {
   normalizeCloudSyncUrl,
   parseCloudSyncPairingUri,
   parseSseBuffer,
+  recordAppConfigUpsert,
   recordLocalFlag,
   recordManualDelete,
   recordManualUpsert,
+  recordScheduleUpsert,
   seedInitialPending
 } = require('../entry/src/main/ets/service/CloudSyncService.ets');
 
@@ -194,10 +207,186 @@ const {
   };
   const schedOutcome = applySyncResponse(state, {}, schedResp, manualTodos, localState, 1797138020000);
   assert.strictEqual(schedOutcome.scheduleChanged, true);
+  assert.strictEqual(schedOutcome.remoteIncludedScheduleCourses, false);
+  assert.strictEqual(schedOutcome.pulledScheduleItems, null);
+  assert.strictEqual(schedOutcome.pulledScheduleOverrides, null);
+  assert.strictEqual(schedOutcome.pulledTimetables, null);
+  assert.strictEqual(schedOutcome.appConfigChanged, false);
+  assert.strictEqual(schedOutcome.pulledAppConfig, null);
   assert.strictEqual(schedOutcome.pulledTermStartDate, '2026-09-07');
   assert.strictEqual(schedOutcome.pulledPeriods.length, 1);
   assert.strictEqual(schedOutcome.pulledPeriods[0].startTime, '08:10');
   assert.strictEqual(state.cursorRev, 18);
+
+  // 4.5.1 Full schedule serialization (items, overrides, timetables, totalWeeks, activeTimetableId) & pull
+  const schedState = new CloudSyncLocalState();
+  const fullSchedule = new ScheduleFile();
+  const slot1 = new PeriodSlot();
+  slot1.period = 1;
+  slot1.startTime = '08:00';
+  slot1.endTime = '08:45';
+  fullSchedule.periods = [slot1];
+  const course1 = new ScheduleItem();
+  course1.id = 'cls-1';
+  course1.name = '编译原理';
+  course1.teacher = '王教授';
+  course1.location = '知行楼 302';
+  course1.weekday = 2;
+  course1.startPeriod = 1;
+  course1.endPeriod = 2;
+  course1.startWeek = 1;
+  course1.endWeek = 16;
+  course1.weekParity = WeekParity.Odd;
+  course1.startTime = '08:00';
+  course1.endTime = '09:40';
+  course1.term = 202601;
+  course1.customColor = '#2B6BE6';
+  course1.credit = 3.5;
+  course1.note = '实验课带电脑';
+  fullSchedule.items = [course1];
+
+  const ov1 = new ScheduleOverride();
+  ov1.id = 'ov-1';
+  ov1.type = ScheduleOverrideType.ModifyCourse;
+  ov1.date = '2026-10-08';
+  ov1.scheduleItemId = 'cls-1';
+  ov1.newLocation = '线上腾讯会议';
+  fullSchedule.overrides = [ov1];
+
+  const tt1 = new NamedTimetable();
+  tt1.id = 'tt-main';
+  tt1.name = '2026秋主力课表';
+  tt1.term = 202601;
+  tt1.termStartDate = '2026-09-07';
+  tt1.totalWeeks = 18;
+  tt1.items = [course1];
+  tt1.overrides = [ov1];
+  fullSchedule.timetables = [tt1];
+  fullSchedule.activeTimetableId = 'tt-main';
+
+  recordScheduleUpsert(schedState, '2026-09-07', fullSchedule.periods, fullSchedule, 1797138021000);
+  const [fullSchedReq] = buildSyncRequest(schedState);
+  const schedChange = fullSchedReq.changes.find((c) => c.kind === 'schedule' && c.id === 'periods-bundle');
+  assert.ok(schedChange);
+  assert.strictEqual(schedChange.payload.totalWeeks, 18);
+  assert.strictEqual(schedChange.payload.activeTimetableId, 'tt-main');
+  assert.strictEqual(schedChange.payload.items.length, 1);
+  assert.strictEqual(schedChange.payload.items[0].name, '编译原理');
+  assert.strictEqual(schedChange.payload.items[0].credit, 3.5);
+  assert.strictEqual(schedChange.payload.overrides.length, 1);
+  assert.strictEqual(schedChange.payload.overrides[0].newLocation, '线上腾讯会议');
+  assert.strictEqual(schedChange.payload.timetables.length, 1);
+  assert.strictEqual(schedChange.payload.timetables[0].name, '2026秋主力课表');
+
+  // Backward-compatible 4-arg call with numeric timestamp still works
+  recordScheduleUpsert(schedState, '2026-09-08', fullSchedule.periods, 1797138021500);
+  assert.strictEqual(schedState.pending['schedule|periods-bundle'].schedule.items, null);
+
+  const remoteFullSchedResp = {
+    protocol: 1,
+    serverRev: 25,
+    serverTimeMs: 1797138022000,
+    acks: [],
+    changes: [
+      {
+        kind: 'schedule',
+        id: 'periods-bundle',
+        rev: 25,
+        updatedAtMs: 1797138022000,
+        updatedBy: 'win-pc',
+        deleted: false,
+        payload: JSON.parse(JSON.stringify(schedChange.payload))
+      }
+    ]
+  };
+  const pullFullOutcome = applySyncResponse(new CloudSyncLocalState(), {}, remoteFullSchedResp, [], new LocalState(), 1797138022000);
+  assert.strictEqual(pullFullOutcome.scheduleChanged, true);
+  assert.strictEqual(pullFullOutcome.remoteIncludedScheduleCourses, true);
+  assert.strictEqual(pullFullOutcome.pulledTotalWeeks, 18);
+  assert.strictEqual(pullFullOutcome.pulledActiveTimetableId, 'tt-main');
+  assert.strictEqual(pullFullOutcome.pulledScheduleItems.length, 1);
+  assert.strictEqual(pullFullOutcome.pulledScheduleItems[0].name, '编译原理');
+  assert.strictEqual(pullFullOutcome.pulledScheduleItems[0].weekParity, WeekParity.Odd);
+  assert.strictEqual(pullFullOutcome.pulledScheduleOverrides.length, 1);
+  assert.strictEqual(pullFullOutcome.pulledTimetables.length, 1);
+  assert.strictEqual(pullFullOutcome.pulledTimetables[0].items.length, 1);
+
+  // 4.5.2 overview_cards.appConfig snapshot excludes cloudPushEnabled & ignores remote cloudPushEnabled
+  assert.strictEqual(normalizeUpdateSource('GITHUB'), 'github');
+  assert.strictEqual(normalizeUpdateSource('Gitea'), 'gitea');
+  assert.strictEqual(normalizeUpdateSource('unknown'), 'auto');
+
+  const localSettings = new AppSettings();
+  localSettings.campusProfile = 'zcst';
+  localSettings.jwUrl = 'https://jw.zcst.edu.cn/';
+  localSettings.wallpaperTransparency = 65;
+  localSettings.notifyOverdue = false;
+  localSettings.overdueDigestTime = '09:30';
+  localSettings.electricityLowBalanceThreshold = 35;
+  localSettings.updateSource = 'gitea';
+  localSettings.cloudPushEnabled = true;
+
+  const snapshot = buildAppConfigSnapshot(localSettings);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(snapshot, 'cloudPushEnabled'), false);
+  assert.strictEqual(snapshot.jwLoginUrl, 'https://jw.zcst.edu.cn/');
+  assert.strictEqual(snapshot.wallpaperOpacityPercent, 65);
+  assert.strictEqual(snapshot.notifyOverdueDaily, false);
+  assert.strictEqual(snapshot.overdueDailyTime, '09:30');
+  assert.strictEqual(snapshot.electricityLowThreshold, 35);
+  assert.strictEqual(snapshot.updateSource, 'gitea');
+
+  const cfgState = new CloudSyncLocalState();
+  recordAppConfigUpsert(cfgState, localSettings, 1797138023000);
+  const [cfgReq] = buildSyncRequest(cfgState);
+  const cfgWire = cfgReq.changes.find((c) => c.kind === 'overview_cards' && c.id === 'default');
+  assert.ok(cfgWire);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(cfgWire.payload.appConfig, 'cloudPushEnabled'), false);
+
+  const remoteCfgResp = {
+    protocol: 1,
+    serverRev: 26,
+    serverTimeMs: 1797138024000,
+    acks: [],
+    changes: [
+      {
+        kind: 'overview_cards',
+        id: 'default',
+        rev: 26,
+        updatedAtMs: 1797138024000,
+        updatedBy: 'win-pc',
+        deleted: false,
+        payload: {
+          cards: [],
+          appConfig: {
+            campusProfile: 'general',
+            universityId: 0,
+            themeModeIndex: 1,
+            wallpaperOpacityPercent: 80,
+            jwLoginUrl: 'https://jw.example.edu.cn/',
+            notifyOverdueDaily: true,
+            overdueDailyTime: '07:45',
+            electricityLowThreshold: 50,
+            updateSource: 'github',
+            cloudPushEnabled: false
+          }
+        }
+      }
+    ]
+  };
+  const cfgOutcome = applySyncResponse(new CloudSyncLocalState(), {}, remoteCfgResp, [], new LocalState(), 1797138024000);
+  assert.strictEqual(cfgOutcome.appConfigChanged, true);
+  assert.ok(cfgOutcome.pulledAppConfig);
+  const applied = applyAppConfigSnapshot(localSettings, cfgOutcome.pulledAppConfig);
+  assert.strictEqual(applied, true);
+  assert.strictEqual(localSettings.cloudPushEnabled, true);
+  assert.strictEqual(localSettings.campusProfile, 'general');
+  assert.strictEqual(localSettings.themeModeIndex, 1);
+  assert.strictEqual(localSettings.wallpaperTransparency, 80);
+  assert.strictEqual(localSettings.jwUrl, 'https://jw.example.edu.cn/');
+  assert.strictEqual(localSettings.notifyOverdue, true);
+  assert.strictEqual(localSettings.overdueDigestTime, '07:45');
+  assert.strictEqual(localSettings.electricityLowBalanceThreshold, 50);
+  assert.strictEqual(localSettings.updateSource, 'github');
 
   // 4.6. SSE frame parser across split TCP chunks & heartbeat comments
   const sseEvents = [];
@@ -279,7 +468,9 @@ const {
   for (const prop of [
     'cloudSyncEnabled', 'cloudSyncUrl', 'cloudSyncDeviceId',
     'cursorRev', 'recordRevs', 'serverRev', 'updatedAtMs',
-    'manualTodo', 'flagEnabled', 'baseRev', 'dueAtMs', 'remindAtMs'
+    'manualTodo', 'flagEnabled', 'baseRev', 'dueAtMs', 'remindAtMs',
+    'appConfig', 'widgetMiniCards', 'overview_cards', 'sourceDeviceId',
+    'totalWeeks', 'activeTimetableId', 'timetables', 'updateSource'
   ]) {
     assert.ok(new RegExp(`^${prop}$`, 'm').test(obfRules), `obfuscation-rules.txt missing ${prop}`);
   }

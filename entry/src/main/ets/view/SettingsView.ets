@@ -18,6 +18,8 @@ import { clearSourceCookies, yktSiteTitle } from './AccountLoginView';
 import {
   DEFAULT_YKT_BASE_URL,
   isValidJwUrl,
+  normalizeCloudPushExternalChannelType,
+  normalizeUpdateSource,
   normalizeYktBaseUrl,
   YKT_BASE_URL_PRESETS,
   YktBaseUrlPreset
@@ -35,6 +37,15 @@ import {
 } from './Glass';
 import { LegalDocKind, LegalDocumentView } from './LegalDocumentView';
 import { academicYearOptions, parseTermDate, termDateText } from '../service/AcademicPicker';
+import {
+  buildHourRange,
+  buildMinuteRange,
+  formatClockTime,
+  formatIntervalDuration,
+  parseClockTime,
+  parseDurationPickerResult,
+  splitIntervalDuration
+} from '../service/TimeIntervalHelper';
 import { CloudDeviceItem, DEFAULT_CLOUD_SERVER_URL, detectCloudDeviceIdentity } from '../service/CloudAccountService';
 import { normalizeCloudPushCategory } from '../service/CloudPushService';
 import { DEFAULT_PORTAL_URL, migratePortalUrl } from '../service/CookieJar';
@@ -52,11 +63,9 @@ export struct SettingsView {
   @State private notificationMessage: string = '';
   @State private pushMessage: string = '';
   @State private cloudSyncMessage: string = '';
-  @State private cloudSyncPairingInput: string = '';
   @State private watchMessage: string = '';
   @State private liveViewHint: string = '';
   @State private wallpaperTransparencyDraft: number = 0;
-  @State private dueSoonText: string = '60';
   @State private backupBusy: boolean = false;
   @State private keepAliveBusy: boolean = false;
   @State private confirmLogoutSource: string = '';
@@ -67,7 +76,6 @@ export struct SettingsView {
   @State private cloudPasswordInput: string = '';
   @State private cloudDisplayNameInput: string = '';
   @State private cloudRegisterNoteInput: string = '';
-  @State private cloudPairCodeInput: string = '';
   @State private cloudAccountMessage: string = '';
   @State private cloudDevicesExpanded: boolean = false;
   @State private cloudRenameInput: string = '';
@@ -97,7 +105,6 @@ export struct SettingsView {
 
   aboutToAppear(): void {
     this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
-    this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
     this.cloudServerUrlInput = this.store.settings.cloudSyncUrl || DEFAULT_CLOUD_SERVER_URL;
     this.cloudRenameInput = this.store.settings.cloudAccountDeviceName || '';
     this.yktBaseUrlInput = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
@@ -110,7 +117,6 @@ export struct SettingsView {
       this.confirmLogoutSource = '';
       this.cloudPushConfirmVisible = false;
       this.legalDocVisible = false;
-      this.cloudSyncPairingInput = '';
       this.cloudSyncMessage = '';
       this.cloudPasswordInput = '';
       this.cloudCurrentPwdInput = '';
@@ -162,7 +168,7 @@ export struct SettingsView {
   private appVersionLabel(): string {
     return this.store.currentVersion
       ? `HarmonyOS 原生版 · v${this.store.currentVersion}`
-      : 'HarmonyOS 原生版 · v1.7';
+      : 'HarmonyOS 原生版 · v1.9.0';
   }
 
   private themeLabel(): string {
@@ -211,6 +217,18 @@ export struct SettingsView {
     return `${syncText} · ${this.appVersionLabel()}`;
   }
 
+  private async toggleUnifiedCloudSync(enabled: boolean): Promise<void> {
+    this.cloudSyncMessage = '';
+    try {
+      if (enabled) {
+        await this.store.setCloudSyncScope(true, true, true);
+      }
+      await this.store.setCloudSyncEnabled(enabled);
+    } catch (error) {
+      this.cloudSyncMessage = `切换云同步失败：${(error as Error).message}`;
+    }
+  }
+
   private cloudSyncDotColor(): string {
     switch (this.store.cloudSyncStateTone) {
       case 'ok':
@@ -226,23 +244,82 @@ export struct SettingsView {
     }
   }
 
+  private openDurationPicker(
+    currentMinutes: number,
+    maxHours: number,
+    minMinutes: number,
+    maxMinutes: number,
+    allowZero: boolean,
+    onPicked: (minutes: number) => void
+  ): void {
+    TextPickerDialog.show({
+      range: [buildHourRange(maxHours), buildMinuteRange()],
+      selected: splitIntervalDuration(currentMinutes, maxHours),
+      canLoop: false,
+      onAccept: (value: TextPickerResult) => {
+        let hourIdx = 0;
+        let minuteIdx = 0;
+        if (Array.isArray(value.index)) {
+          hourIdx = value.index[0] ?? 0;
+          minuteIdx = value.index[1] ?? 0;
+        }
+        onPicked(parseDurationPickerResult(hourIdx, minuteIdx, minMinutes, maxMinutes, allowZero));
+      }
+    });
+  }
+
+  private openClockTimePicker(currentHHmm: string, onPicked: (hhmm: string) => void): void {
+    TimePickerDialog.show({
+      selected: parseClockTime(currentHHmm, 8, 0),
+      useMilitaryTime: true,
+      onAccept: (value: TimePickerResult) => {
+        const h = value.hour ?? 8;
+        const m = value.minute ?? 0;
+        onPicked(formatClockTime(h, m));
+      }
+    });
+  }
+
   @Builder
-  cloudSyncIntervalChip(label: string, minutes: number) {
-    Button({ type: ButtonType.Capsule }) {
-      Text(label)
-        .fontSize(11)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(this.store.settings.normalizedCloudSyncIntervalMinutes() === minutes
-          ? Color.White : this.softButtonFg())
+  timePickerRow(label: string, valueText: string, subtitle: string, enabled: boolean, onTap: () => void) {
+    Row({ space: 10 }) {
+      SymbolGlyph($r('sys.symbol.clock'))
+        .fontSize(16)
+        .fontColor([enabled ? accentPrimary(this.dark()) : this.hintTextColor()])
+      Column({ space: 2 }) {
+        Text(label)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.textColor())
+        if (subtitle.length > 0) {
+          Text(subtitle)
+            .fontSize(11)
+            .fontColor(this.hintTextColor())
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      Row({ space: 4 }) {
+        Text(valueText)
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(accentPrimary(this.dark()))
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([this.hintTextColor()])
+      }
     }
-    .height(32)
-    .padding({ left: 12, right: 12 })
-    .backgroundColor(this.store.settings.normalizedCloudSyncIntervalMinutes() === minutes
-      ? accentFill(this.dark()) : this.softButtonBg())
-    .enabled(!this.store.cloudSyncBusy)
-    .onClick(() => {
-      this.store.setCloudSyncInterval(minutes).catch(() => {});
-    })
+    .width('100%')
+    .constraintSize({ minHeight: 46 })
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .borderRadius(16)
+    .backgroundColor(this.inputBackground())
+    .borderWidth(this.immersive() ? 0.75 : 0.5)
+    .borderColor(this.immersive() ? glassHighlightColor(this.dark(), true) : borderHairline(this.dark()))
+    .opacity(enabled ? 1 : 0.5)
+    .enabled(enabled)
+    .onClick(() => onTap())
   }
 
   private sectionTitleText(): string {
@@ -270,7 +347,6 @@ export struct SettingsView {
       this.message = '';
       this.confirmLogoutSource = '';
       this.cloudPushConfirmVisible = false;
-      this.dueSoonText = `${this.store.settings.dueSoonMinutes}`;
       this.wallpaperTransparencyDraft = this.store.settings.wallpaperTransparency;
       this.yktBaseUrlInput = normalizeYktBaseUrl(this.store.settings.yktBaseUrl);
       this.yktSiteMessage = '';
@@ -361,6 +437,25 @@ export struct SettingsView {
     .enabled(!this.store.cloudPushBusy)
     .onClick(() => {
       this.store.settings.cloudPushCategory = category;
+    })
+  }
+
+  @Builder
+  cloudPushExternalChannelChip(label: string, channelType: string) {
+    Button({ type: ButtonType.Capsule }) {
+      Text(label)
+        .fontSize(11)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(normalizeCloudPushExternalChannelType(this.store.settings.cloudPushExternalChannelType) === channelType
+          ? Color.White : this.softButtonFg())
+    }
+    .height(32)
+    .padding({ left: 12, right: 12 })
+    .backgroundColor(normalizeCloudPushExternalChannelType(this.store.settings.cloudPushExternalChannelType) === channelType
+      ? accentFill(this.dark()) : this.softButtonBg())
+    .enabled(!this.store.cloudPushBusy)
+    .onClick(() => {
+      this.store.settings.cloudPushExternalChannelType = channelType;
     })
   }
 
@@ -504,23 +599,7 @@ export struct SettingsView {
     });
   }
 
-  private validateDueSoonMinutes(): boolean {
-    const trimmed = this.dueSoonText.trim();
-    const parsed = Number(trimmed);
-    if (trimmed.length === 0 || !Number.isFinite(parsed) || Math.round(parsed) < 5 || Math.round(parsed) > 1440) {
-      this.message = '截止提醒提前量需为 5–1440 分钟';
-      return false;
-    }
-    const normalized = Math.round(parsed);
-    this.store.settings.dueSoonMinutes = normalized;
-    this.dueSoonText = `${normalized}`;
-    return true;
-  }
-
   private saveSettings(toastText: string = ''): void {
-    if (this.activeSection === 'reminders' && !this.validateDueSoonMinutes()) {
-      return;
-    }
     if (this.activeSection === 'appearance') {
       this.store.settings.wallpaperTransparency = this.wallpaperTransparencyDraft;
     }
@@ -960,56 +1039,7 @@ export struct SettingsView {
       }
 
       Row({ space: 10 }) {
-        if (source === 'ykt') {
-        Text(`雨课堂站点 · ${this.yktUniversityLabel()}`)
-          .fontSize(11)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(YKT_BASE_URL_PRESETS, (preset: YktBaseUrlPreset) => {
-            this.presetChip(
-              preset.label,
-              normalizeYktBaseUrl(this.store.settings.yktBaseUrl) === preset.url,
-              () => this.applyYktBaseUrl(preset.url)
-            )
-          }, (preset: YktBaseUrlPreset) => preset.url)
-        }
-        .width('100%')
-        Row({ space: 8 }) {
-          TextInput({ text: this.yktBaseUrlInput, placeholder: 'https://changjiang.yuketang.cn' })
-            .fontColor(this.textColor())
-            .placeholderColor(this.hintTextColor())
-            .backgroundColor(this.inputBackground())
-            .borderRadius(16)
-            .fontSize(12)
-            .height(40)
-            .layoutWeight(1)
-            .enabled(!this.yktSwitchBusy)
-            .onChange((value: string) => this.yktBaseUrlInput = value)
-          Button({ type: ButtonType.Capsule }) {
-            Text(this.yktSwitchBusy ? '应用中…' : '应用站点')
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.softButtonFg())
-          }
-          .height(40)
-          .padding({ left: 14, right: 14 })
-          .backgroundColor(this.softButtonBg())
-          .enabled(!this.yktSwitchBusy)
-          .onClick(() => this.applyYktBaseUrl(this.yktBaseUrlInput))
-        }
-        .width('100%')
-        if (this.yktSiteMessage.length > 0) {
-          Text(this.yktSiteMessage)
-            .fontSize(11)
-            .fontColor(this.yktSiteMessage.indexOf('必须') >= 0 || this.yktSiteMessage.indexOf('失败') >= 0
-              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
-            .lineHeight(17)
-            .width('100%')
-        }
-      }
-
-      if (source === 'jw') {
+        if (source === 'jw') {
           Button({ type: ButtonType.Capsule }) {
             Text(this.store.hasSession('jw') ? '前往课表刷新' : '配置并去课表导入')
               .fontSize(12)
@@ -1136,7 +1166,7 @@ export struct SettingsView {
     return detectCloudDeviceIdentity(
       this.store.settings.cloudSyncDeviceId,
       '',
-      this.store.currentVersion || '1.7'
+      this.store.currentVersion || '1.9.0'
     ).deviceName;
   }
 
@@ -1144,7 +1174,28 @@ export struct SettingsView {
   accountsSubpage() {
     Column({ space: 12 }) {
       Column({ space: 12 }) {
-        this.cardHeading('云账号与头像')
+        Row({ space: 8 }) {
+          Text('云账号与配置云同步')
+            .fontSize(15)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.textColor())
+            .layoutWeight(1)
+          if (this.store.isCloudAccountSignedIn()) {
+            Row({ space: 5 }) {
+              Circle({ width: 7, height: 7 })
+                .fill(this.cloudSyncDotColor())
+              Text(this.store.cloudSyncStateLabel)
+                .fontSize(11)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.textColor())
+            }
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(999)
+            .backgroundColor(this.softButtonBg())
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
 
         Row({ space: 12 }) {
           if (this.store.cloudAvatarUri().length > 0) {
@@ -1257,14 +1308,115 @@ export struct SettingsView {
           .opacity(0.7)
 
         if (this.store.isCloudAccountSignedIn()) {
+          Column({ space: 10 }) {
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('同步配置')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.textColor())
+                Text('统一同步待办、状态、完整课表与软件配置')
+                  .fontSize(11)
+                  .fontColor(this.hintTextColor())
+                  .lineHeight(16)
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncEnabled })
+                .enabled(!this.store.cloudSyncBusy)
+                .onChange((enabled: boolean) => {
+                  this.toggleUnifiedCloudSync(enabled);
+                })
+            }
+            .width('100%')
+
+            if (this.store.settings.cloudSyncEnabled) {
+              this.timePickerRow(
+                '定期同步间隔',
+                formatIntervalDuration(this.store.settings.normalizedCloudSyncIntervalMinutes(), '关闭'),
+                '0 小时 0 分钟为关闭',
+                !this.store.cloudSyncBusy,
+                () => {
+                  this.openDurationPicker(
+                    this.store.settings.normalizedCloudSyncIntervalMinutes(),
+                    24,
+                    1,
+                    1440,
+                    true,
+                    (mins: number) => {
+                      this.store.setCloudSyncInterval(mins).then(() => {
+                        this.store.showToast(mins > 0
+                          ? `云同步间隔：每 ${formatIntervalDuration(mins, '关闭')}`
+                          : '已关闭定期云同步');
+                      }).catch(() => {});
+                    }
+                  );
+                }
+              )
+
+              Row({ space: 10 }) {
+                Button({ type: ButtonType.Capsule }) {
+                  Text(this.store.cloudSyncBusy ? '同步中…' : '立即同步')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(Color.White)
+                }
+                .layoutWeight(1)
+                .height(42)
+                .backgroundColor(accentFill(this.dark()))
+                .enabled(!this.store.cloudSyncBusy)
+                .onClick(() => {
+                  this.cloudSyncMessage = '';
+                  this.store.syncCloud(false).then((result: string) => {
+                    this.cloudSyncMessage = result;
+                  }).catch((error: Error) => {
+                    this.cloudSyncMessage = `同步失败：${error.message}`;
+                  });
+                })
+
+                this.softActionButton('重拉全量', !this.store.cloudSyncBusy, () => {
+                  this.cloudSyncMessage = '';
+                  this.store.resetCloudSyncCursor().then((result: string) => {
+                    this.cloudSyncMessage = result;
+                  }).catch((error: Error) => {
+                    this.cloudSyncMessage = `重拉失败：${error.message}`;
+                  });
+                })
+              }
+              .width('100%')
+
+              if (this.cloudSyncMessage.length > 0) {
+                Text(this.cloudSyncMessage)
+                  .fontSize(11)
+                  .fontColor(this.cloudSyncMessage.indexOf('失败') >= 0 || this.cloudSyncMessage.indexOf('无效') >= 0
+                    ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
+                  .lineHeight(18)
+                  .width('100%')
+              } else if (this.store.cloudSyncStatus.length > 0 && this.store.cloudSyncStatus !== '未启用') {
+                Text(this.store.cloudSyncStatus)
+                  .fontSize(11)
+                  .fontColor(this.store.cloudSyncStatus.indexOf('失败') >= 0
+                    ? overduePrimary(this.dark()) : this.hintTextColor())
+                  .lineHeight(18)
+                  .width('100%')
+              } else if (this.store.cloudSyncMetaText.length > 0) {
+                Text(this.store.cloudSyncMetaText)
+                  .fontSize(11)
+                  .fontColor(this.hintTextColor())
+                  .lineHeight(18)
+                  .width('100%')
+              }
+            }
+          }
+          .width('100%')
+
+          Divider()
+            .strokeWidth(0.5)
+            .color(borderHairline(this.dark()))
+            .opacity(0.7)
+
           Row({ space: 10 }) {
-            this.softActionButton('生成 5 分钟配对码', !this.store.cloudAccountBusy, () => {
-              this.store.generateCloudPairCode().then((msg: string) => {
-                this.cloudAccountMessage = msg;
-              }).catch((error: Error) => {
-                this.cloudAccountMessage = `生成配对码失败：${error.message}`;
-              });
-            })
             this.softActionButton(
               this.cloudDevicesExpanded ? '收起设备管理' : '设备管理',
               !this.store.cloudAccountBusy,
@@ -1278,23 +1430,6 @@ export struct SettingsView {
             )
           }
           .width('100%')
-
-          if (this.store.cloudPairCode.length > 0) {
-            Column({ space: 4 }) {
-              Text(`一次性配对码：${this.store.cloudPairCode}`)
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(accentPrimary(this.dark()))
-              Text('5 分钟有效，用于新设备免密登录')
-                .fontSize(11)
-                .fontColor(this.hintTextColor())
-            }
-            .width('100%')
-            .padding(12)
-            .borderRadius(14)
-            .backgroundColor(this.inputBackground())
-            .alignItems(HorizontalAlign.Start)
-          }
 
           if (this.cloudDevicesExpanded) {
             Column({ space: 8 }) {
@@ -1546,15 +1681,34 @@ export struct SettingsView {
             .enabled(!this.store.cloudAccountBusy)
             .onChange((value: string) => this.cloudServerUrlInput = value)
 
-          Row({ space: 8 }) {
-            this.presetChip('账密登录', this.cloudAuthMode === 'login', () => { this.cloudAuthMode = 'login'; })
-            this.presetChip('注册申请', this.cloudAuthMode === 'register', () => { this.cloudAuthMode = 'register'; })
-            this.presetChip('配对码接入', this.cloudAuthMode === 'pair', () => { this.cloudAuthMode = 'pair'; })
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            this.presetChip('账号登录', this.cloudAuthMode !== 'register', () => { this.cloudAuthMode = 'login'; })
+            this.presetChip('注册新账号（管理员审批）', this.cloudAuthMode === 'register', () => { this.cloudAuthMode = 'register'; })
           }
           .width('100%')
 
-          if (this.cloudAuthMode === 'pair') {
-            TextInput({ text: this.cloudPairCodeInput, placeholder: '输入其他设备生成的 5 分钟配对码' })
+          TextInput({ text: this.cloudUsernameInput, placeholder: '用户名' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(42)
+            .enabled(!this.store.cloudAccountBusy)
+            .onChange((value: string) => this.cloudUsernameInput = value)
+          TextInput({ text: this.cloudPasswordInput, placeholder: this.cloudAuthMode === 'register' ? '密码（至少 6 位）' : '密码' })
+            .type(InputType.Password)
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(42)
+            .enabled(!this.store.cloudAccountBusy)
+            .onChange((value: string) => this.cloudPasswordInput = value)
+
+          if (this.cloudAuthMode === 'register') {
+            TextInput({ text: this.cloudDisplayNameInput, placeholder: '显示昵称（可选）' })
               .fontColor(this.textColor())
               .placeholderColor(this.hintTextColor())
               .backgroundColor(this.inputBackground())
@@ -1562,9 +1716,19 @@ export struct SettingsView {
               .fontSize(12)
               .height(42)
               .enabled(!this.store.cloudAccountBusy)
-              .onChange((value: string) => this.cloudPairCodeInput = value)
+              .onChange((value: string) => this.cloudDisplayNameInput = value)
+            TextInput({ text: this.cloudRegisterNoteInput, placeholder: '申请备注（管理员审批可见，可选）' })
+              .fontColor(this.textColor())
+              .placeholderColor(this.hintTextColor())
+              .backgroundColor(this.inputBackground())
+              .borderRadius(16)
+              .fontSize(12)
+              .height(42)
+              .enabled(!this.store.cloudAccountBusy)
+              .onChange((value: string) => this.cloudRegisterNoteInput = value)
+
             Button({ type: ButtonType.Capsule }) {
-              Text(this.store.cloudAccountBusy ? '接入中…' : '使用配对码接入')
+              Text(this.store.cloudAccountBusy ? '提交中…' : '提交注册申请')
                 .fontSize(13)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(Color.White)
@@ -1572,111 +1736,48 @@ export struct SettingsView {
             .width('100%')
             .height(42)
             .backgroundColor(accentFill(this.dark()))
-            .enabled(!this.store.cloudAccountBusy && this.cloudPairCodeInput.trim().length > 0)
+            .enabled(!this.store.cloudAccountBusy)
             .onClick(() => {
-              this.store.exchangeCloudPairCode(this.cloudServerUrlInput, this.cloudPairCodeInput)
-                .then((msg: string) => {
-                  this.cloudAccountMessage = msg;
-                  if (this.store.isCloudAccountSignedIn()) {
-                    this.cloudPairCodeInput = '';
-                  }
-                }).catch((error: Error) => {
-                  this.cloudAccountMessage = `配对失败：${error.message}`;
-                });
+              this.store.registerCloudAccount(
+                this.cloudServerUrlInput,
+                this.cloudUsernameInput,
+                this.cloudPasswordInput,
+                this.cloudDisplayNameInput,
+                this.cloudRegisterNoteInput
+              ).then((msg: string) => {
+                this.cloudAccountMessage = msg;
+                if (this.store.isCloudAccountSignedIn() || this.store.cloudPendingRegistration !== null) {
+                  this.cloudPasswordInput = '';
+                }
+              }).catch((error: Error) => {
+                this.cloudAccountMessage = `注册失败：${error.message}`;
+              });
             })
           } else {
-            TextInput({ text: this.cloudUsernameInput, placeholder: '用户名' })
-              .fontColor(this.textColor())
-              .placeholderColor(this.hintTextColor())
-              .backgroundColor(this.inputBackground())
-              .borderRadius(16)
-              .fontSize(12)
-              .height(42)
-              .enabled(!this.store.cloudAccountBusy)
-              .onChange((value: string) => this.cloudUsernameInput = value)
-            TextInput({ text: this.cloudPasswordInput, placeholder: this.cloudAuthMode === 'register' ? '密码（至少 6 位）' : '密码' })
-              .type(InputType.Password)
-              .fontColor(this.textColor())
-              .placeholderColor(this.hintTextColor())
-              .backgroundColor(this.inputBackground())
-              .borderRadius(16)
-              .fontSize(12)
-              .height(42)
-              .enabled(!this.store.cloudAccountBusy)
-              .onChange((value: string) => this.cloudPasswordInput = value)
-
-            if (this.cloudAuthMode === 'register') {
-              TextInput({ text: this.cloudDisplayNameInput, placeholder: '显示昵称（可选）' })
-                .fontColor(this.textColor())
-                .placeholderColor(this.hintTextColor())
-                .backgroundColor(this.inputBackground())
-                .borderRadius(16)
-                .fontSize(12)
-                .height(42)
-                .enabled(!this.store.cloudAccountBusy)
-                .onChange((value: string) => this.cloudDisplayNameInput = value)
-              TextInput({ text: this.cloudRegisterNoteInput, placeholder: '申请备注（管理员审批可见，可选）' })
-                .fontColor(this.textColor())
-                .placeholderColor(this.hintTextColor())
-                .backgroundColor(this.inputBackground())
-                .borderRadius(16)
-                .fontSize(12)
-                .height(42)
-                .enabled(!this.store.cloudAccountBusy)
-                .onChange((value: string) => this.cloudRegisterNoteInput = value)
-
-              Button({ type: ButtonType.Capsule }) {
-                Text(this.store.cloudAccountBusy ? '提交中…' : '提交注册申请')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
-              }
-              .width('100%')
-              .height(42)
-              .backgroundColor(accentFill(this.dark()))
-              .enabled(!this.store.cloudAccountBusy)
-              .onClick(() => {
-                this.store.registerCloudAccount(
-                  this.cloudServerUrlInput,
-                  this.cloudUsernameInput,
-                  this.cloudPasswordInput,
-                  this.cloudDisplayNameInput,
-                  this.cloudRegisterNoteInput
-                ).then((msg: string) => {
-                  this.cloudAccountMessage = msg;
-                  if (this.store.isCloudAccountSignedIn() || this.store.cloudPendingRegistration !== null) {
-                    this.cloudPasswordInput = '';
-                  }
-                }).catch((error: Error) => {
-                  this.cloudAccountMessage = `注册失败：${error.message}`;
-                });
-              })
-            } else {
-              Button({ type: ButtonType.Capsule }) {
-                Text(this.store.cloudAccountBusy ? '登录中…' : '登录云账号')
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(Color.White)
-              }
-              .width('100%')
-              .height(42)
-              .backgroundColor(accentFill(this.dark()))
-              .enabled(!this.store.cloudAccountBusy)
-              .onClick(() => {
-                this.store.loginCloudAccount(
-                  this.cloudServerUrlInput,
-                  this.cloudUsernameInput,
-                  this.cloudPasswordInput
-                ).then((msg: string) => {
-                  this.cloudAccountMessage = msg;
-                  if (this.store.isCloudAccountSignedIn()) {
-                    this.cloudPasswordInput = '';
-                  }
-                }).catch((error: Error) => {
-                  this.cloudAccountMessage = `登录失败：${error.message}`;
-                });
-              })
+            Button({ type: ButtonType.Capsule }) {
+              Text(this.store.cloudAccountBusy ? '登录中…' : '登录云账号')
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
             }
+            .width('100%')
+            .height(42)
+            .backgroundColor(accentFill(this.dark()))
+            .enabled(!this.store.cloudAccountBusy)
+            .onClick(() => {
+              this.store.loginCloudAccount(
+                this.cloudServerUrlInput,
+                this.cloudUsernameInput,
+                this.cloudPasswordInput
+              ).then((msg: string) => {
+                this.cloudAccountMessage = msg;
+                if (this.store.isCloudAccountSignedIn()) {
+                  this.cloudPasswordInput = '';
+                }
+              }).catch((error: Error) => {
+                this.cloudAccountMessage = `登录失败：${error.message}`;
+              });
+            })
           }
         }
 
@@ -2053,35 +2154,28 @@ export struct SettingsView {
       .systemMaterial(this.cardMat())
 
       Column({ space: 12 }) {
-        this.cardHeading('自动同步间隔', '同步间隔（分钟，0 为关闭）')
-        Flex({ wrap: FlexWrap.Wrap }) {
-          this.presetChip('关闭', this.store.settings.autoRefreshMinutes === 0, () => {
-            this.store.settings.autoRefreshMinutes = 0;
-            this.saveSettings('已关闭自动同步');
-          })
-          this.presetChip('15 分钟', this.store.settings.autoRefreshMinutes === 15, () => {
-            this.store.settings.autoRefreshMinutes = 15;
-            this.saveSettings('自动同步：每 15 分钟');
-          })
-          this.presetChip('30 分钟', this.store.settings.autoRefreshMinutes === 30, () => {
-            this.store.settings.autoRefreshMinutes = 30;
-            this.saveSettings('自动同步：每 30 分钟');
-          })
-          this.presetChip('60 分钟', this.store.settings.autoRefreshMinutes === 60, () => {
-            this.store.settings.autoRefreshMinutes = 60;
-            this.saveSettings('自动同步：每 60 分钟');
-          })
-        }
-        .width('100%')
-
-        TextInput({ text: `${this.store.settings.autoRefreshMinutes}`, placeholder: '自定义间隔（分钟）' })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .type(InputType.Number)
-          .onChange((value: string) => this.store.settings.autoRefreshMinutes = Number(value) || 0)
+        this.cardHeading('自动同步间隔')
+        this.timePickerRow(
+          '自动同步间隔',
+          formatIntervalDuration(this.store.settings.autoRefreshMinutes, '关闭'),
+          '0 小时 0 分钟为关闭，最短 5 分钟',
+          true,
+          () => {
+            this.openDurationPicker(
+              this.store.settings.autoRefreshMinutes,
+              24,
+              5,
+              1440,
+              true,
+              (mins: number) => {
+                this.store.settings.autoRefreshMinutes = mins;
+                this.saveSettings(mins > 0
+                  ? `自动同步：每 ${formatIntervalDuration(mins, '关闭')}`
+                  : '已关闭自动同步');
+              }
+            );
+          }
+        )
 
         if (this.store.backgroundSyncStatus.length > 0) {
           Text(this.store.backgroundSyncStatus)
@@ -2269,39 +2363,27 @@ export struct SettingsView {
 
       Column({ space: 12 }) {
         this.cardHeading('上课与待办提醒')
-        Text('上课提醒提前量（分钟，0 表示关闭）')
-          .fontSize(12)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-
-        Flex({ wrap: FlexWrap.Wrap }) {
-          this.presetChip('不提醒', this.store.settings.classReminderMinutes === 0, () => {
-            this.store.settings.classReminderMinutes = 0;
-            this.saveSettings('已关闭课前提醒');
-          })
-          this.presetChip('10 分钟', this.store.settings.classReminderMinutes === 10, () => {
-            this.store.settings.classReminderMinutes = 10;
-            this.saveSettings('课前提醒：提前 10 分钟');
-          })
-          this.presetChip('15 分钟', this.store.settings.classReminderMinutes === 15, () => {
-            this.store.settings.classReminderMinutes = 15;
-            this.saveSettings('课前提醒：提前 15 分钟');
-          })
-          this.presetChip('30 分钟', this.store.settings.classReminderMinutes === 30, () => {
-            this.store.settings.classReminderMinutes = 30;
-            this.saveSettings('课前提醒：提前 30 分钟');
-          })
-        }
-        .width('100%')
-
-        TextInput({ text: `${this.store.settings.classReminderMinutes}`, placeholder: '自定义课前提醒分钟数' })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .type(InputType.Number)
-          .onChange((value: string) => this.store.settings.classReminderMinutes = Number(value) || 0)
+        this.timePickerRow(
+          '上课提醒提前量',
+          formatIntervalDuration(this.store.settings.classReminderMinutes, '不提醒'),
+          '0 小时 0 分钟为不提醒，最长 2 小时',
+          true,
+          () => {
+            this.openDurationPicker(
+              this.store.settings.classReminderMinutes,
+              2,
+              1,
+              120,
+              true,
+              (mins: number) => {
+                this.store.settings.classReminderMinutes = mins;
+                this.saveSettings(mins > 0
+                  ? `课前提醒：提前 ${formatIntervalDuration(mins, '不提醒')}`
+                  : '已关闭课前提醒');
+              }
+            );
+          }
+        )
 
         Text('开启云推送后，后台也可发送课前提醒与实况窗更新。')
           .fontSize(11)
@@ -2324,19 +2406,25 @@ export struct SettingsView {
         }
         .width('100%')
 
-        Text('截止提醒提前量（分钟，5–1440）')
-          .fontSize(12)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-        TextInput({ text: this.dueSoonText })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .type(InputType.Number)
-          .onChange((value: string) => { this.dueSoonText = value; })
-          .onBlur(() => { this.validateDueSoonMinutes(); })
+        this.timePickerRow(
+          '截止提醒提前量',
+          formatIntervalDuration(this.store.settings.dueSoonMinutes, '5 分钟'),
+          '范围 5 分钟 – 24 小时',
+          this.store.settings.notifyDueSoon,
+          () => {
+            this.openDurationPicker(
+              this.store.settings.dueSoonMinutes,
+              24,
+              5,
+              1440,
+              false,
+              (mins: number) => {
+                this.store.settings.dueSoonMinutes = mins;
+                this.saveSettings(`截止提醒：提前 ${formatIntervalDuration(mins, '5 分钟')}`);
+              }
+            );
+          }
+        )
 
         Row() {
           Text('发现新作业时提醒')
@@ -2364,13 +2452,18 @@ export struct SettingsView {
         }
         .width('100%')
 
-        TextInput({ text: this.store.settings.overdueDigestTime, placeholder: '摘要时间（HH:mm）' })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .height(44)
-          .onChange((value: string) => this.store.settings.overdueDigestTime = value)
+        this.timePickerRow(
+          '每日汇总时间',
+          this.store.settings.overdueDigestTime || '08:00',
+          '',
+          this.store.settings.notifyOverdue,
+          () => {
+            this.openClockTimePicker(this.store.settings.overdueDigestTime || '08:00', (hhmm: string) => {
+              this.store.settings.overdueDigestTime = hhmm;
+              this.saveSettings(`每日汇总时间：${hhmm}`);
+            });
+          }
+        )
       }
       .width('100%')
       .padding(16)
@@ -2563,6 +2656,45 @@ export struct SettingsView {
           .height(40)
           .enabled(!this.store.cloudPushBusy)
           .onChange((value: string) => this.store.settings.cloudPushProfile = value)
+
+        Text('外部高可靠推送通道（可选）')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          this.cloudPushExternalChannelChip('关闭', '')
+          this.cloudPushExternalChannelChip('ntfy', 'ntfy')
+          this.cloudPushExternalChannelChip('Bark', 'bark')
+          this.cloudPushExternalChannelChip('Gotify', 'gotify')
+          this.cloudPushExternalChannelChip('企微', 'wecom')
+          this.cloudPushExternalChannelChip('飞书', 'feishu')
+          this.cloudPushExternalChannelChip('钉钉', 'dingtalk')
+          this.cloudPushExternalChannelChip('Webhook', 'webhook')
+        }
+        .width('100%')
+
+        if (normalizeCloudPushExternalChannelType(this.store.settings.cloudPushExternalChannelType).length > 0) {
+          TextInput({ text: this.store.settings.cloudPushExternalChannelUrl, placeholder: '外部推送通道地址（https://...）' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(40)
+            .enabled(!this.store.cloudPushBusy)
+            .onChange((value: string) => this.store.settings.cloudPushExternalChannelUrl = value)
+
+          TextInput({ text: this.store.settings.cloudPushExternalChannelToken, placeholder: '访问 Token / 密钥（可选）' })
+            .fontColor(this.textColor())
+            .placeholderColor(this.hintTextColor())
+            .backgroundColor(this.inputBackground())
+            .borderRadius(16)
+            .fontSize(12)
+            .height(40)
+            .type(InputType.Password)
+            .enabled(!this.store.cloudPushBusy)
+            .onChange((value: string) => this.store.settings.cloudPushExternalChannelToken = value)
+        }
 
         if (this.store.settings.cloudPushEnabled) {
           Row({ space: 10 }) {
@@ -2785,279 +2917,6 @@ export struct SettingsView {
   aboutSubpage() {
     Column({ space: 12 }) {
       Column({ space: 10 }) {
-        Row({ space: 10 }) {
-          Column({ space: 4 }) {
-            Row({ space: 8 }) {
-              Text('自建事项云同步')
-                .fontSize(15)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.textColor())
-              Row({ space: 5 }) {
-                Circle({ width: 7, height: 7 })
-                  .fill(this.cloudSyncDotColor())
-                Text(this.store.cloudSyncStateLabel)
-                  .fontSize(11)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.textColor())
-              }
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .borderRadius(999)
-              .backgroundColor(this.softButtonBg())
-            }
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncEnabled })
-            .enabled(!this.store.cloudSyncBusy)
-            .onChange((enabled: boolean) => {
-              this.store.setCloudSyncEnabled(enabled).catch((error: Error) => {
-                this.cloudSyncMessage = `切换云同步失败：${error.message}`;
-              });
-            })
-        }
-        .width('100%')
-
-        Text('同步服务地址')
-          .fontSize(12)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-        TextInput({ text: this.store.settings.cloudSyncUrl, placeholder: DEFAULT_CLOUD_SERVER_URL })
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .fontSize(12)
-          .height(44)
-          .enabled(!this.store.cloudSyncBusy)
-          .onChange((value: string) => this.store.settings.cloudSyncUrl = value)
-
-        if (this.store.settings.cloudSyncUrl.trim().length === 0) {
-          Button({ type: ButtonType.Capsule }) {
-            Text('填入官方默认地址 (sync.pigeon-lin.top)')
-              .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.softButtonFg())
-          }
-          .height(32)
-          .padding({ left: 12, right: 12 })
-          .backgroundColor(this.softButtonBg())
-          .enabled(!this.store.cloudSyncBusy)
-          .onClick(() => {
-            this.store.settings.cloudSyncUrl = DEFAULT_CLOUD_SERVER_URL;
-          })
-        }
-
-        Text('同步 Token（至少 32 位）')
-          .fontSize(12)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-        TextInput({ text: this.store.cloudSyncToken, placeholder: '粘贴服务端 SYNC_TOKEN' })
-          .type(InputType.Password)
-          .fontColor(this.textColor())
-          .placeholderColor(this.hintTextColor())
-          .backgroundColor(this.inputBackground())
-          .borderRadius(16)
-          .fontSize(12)
-          .height(44)
-          .enabled(!this.store.cloudSyncBusy)
-          .onChange((value: string) => this.store.cloudSyncToken = value)
-
-        Text('定期同步间隔')
-          .fontSize(12)
-          .fontColor(this.hintTextColor())
-          .width('100%')
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-          this.cloudSyncIntervalChip('关闭', 0)
-          this.cloudSyncIntervalChip('1 分钟', 1)
-          this.cloudSyncIntervalChip('5 分钟', 5)
-          this.cloudSyncIntervalChip('15 分钟', 15)
-          this.cloudSyncIntervalChip('30 分钟', 30)
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Column({ space: 2 }) {
-            Text('自建待办与状态')
-              .fontSize(12)
-              .fontColor(this.textColor())
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncManualTodos })
-            .enabled(!this.store.cloudSyncBusy)
-            .onChange((enabled: boolean) => {
-              this.store.setCloudSyncScope(enabled, this.store.settings.cloudSyncPeriodSchedules).catch(() => {});
-            })
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Column({ space: 2 }) {
-            Text('课程时间表与开学日')
-              .fontSize(12)
-              .fontColor(this.textColor())
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncPeriodSchedules })
-            .enabled(!this.store.cloudSyncBusy)
-            .onChange((enabled: boolean) => {
-              this.store.setCloudSyncScope(this.store.settings.cloudSyncManualTodos, enabled, this.store.settings.cloudSyncOnNewItem).catch(() => {});
-            })
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Column({ space: 2 }) {
-            Text('实时接收变更并立即同步')
-              .fontSize(12)
-              .fontColor(this.textColor())
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-          Toggle({ type: ToggleType.Switch, isOn: this.store.settings.cloudSyncOnNewItem })
-            .enabled(!this.store.cloudSyncBusy)
-            .onChange((enabled: boolean) => {
-              this.store.setCloudSyncScope(this.store.settings.cloudSyncManualTodos, this.store.settings.cloudSyncPeriodSchedules, enabled).catch(() => {});
-            })
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          Button({ type: ButtonType.Capsule }) {
-            Text(this.store.cloudSyncBusy ? '同步中…' : '测试并保存')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Color.White)
-          }
-          .layoutWeight(1)
-          .height(42)
-          .backgroundColor(accentFill(this.dark()))
-          .enabled(!this.store.cloudSyncBusy)
-          .onClick(() => {
-            this.cloudSyncMessage = '';
-            this.store.saveAndTestCloudSync().then((result: string) => {
-              this.cloudSyncMessage = result;
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `保存失败：${error.message}`;
-            });
-          })
-
-          Button({ type: ButtonType.Capsule }) {
-            Text('立即同步')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.softButtonFg())
-          }
-          .layoutWeight(1)
-          .height(42)
-          .backgroundColor(this.softButtonBg())
-          .enabled(!this.store.cloudSyncBusy)
-          .onClick(() => {
-            this.cloudSyncMessage = '';
-            this.store.syncCloud(false).then((result: string) => {
-              this.cloudSyncMessage = result;
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `同步失败：${error.message}`;
-            });
-          })
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          TextInput({ text: this.cloudSyncPairingInput, placeholder: '粘贴 utodo-sync://v1?... 快捷配对链接' })
-            .fontColor(this.textColor())
-            .placeholderColor(this.hintTextColor())
-            .backgroundColor(this.inputBackground())
-            .borderRadius(16)
-            .fontSize(12)
-            .height(40)
-            .layoutWeight(1)
-            .enabled(!this.store.cloudSyncBusy)
-            .onChange((value: string) => this.cloudSyncPairingInput = value)
-
-          Button({ type: ButtonType.Capsule }) {
-            Text('导入')
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.softButtonFg())
-          }
-          .height(40)
-          .padding({ left: 14, right: 14 })
-          .backgroundColor(this.softButtonBg())
-          .enabled(!this.store.cloudSyncBusy && this.cloudSyncPairingInput.trim().length > 0)
-          .onClick(() => {
-            const raw = this.cloudSyncPairingInput;
-            this.store.importCloudSyncPairingUri(raw).then((result: string) => {
-              this.cloudSyncMessage = result;
-              if (result.indexOf('无效') < 0 && result.indexOf('失败') < 0) {
-                this.cloudSyncPairingInput = '';
-              }
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `导入失败：${error.message}`;
-            });
-          })
-        }
-        .width('100%')
-
-        Row({ space: 10 }) {
-          this.softActionButton('复制配对链接', !this.store.cloudSyncBusy, () => {
-            this.store.copyCloudSyncPairingUri().then((result: string) => {
-              this.cloudSyncMessage = result;
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `复制失败：${error.message}`;
-            });
-          })
-          this.softActionButton('重拉全量', !this.store.cloudSyncBusy, () => {
-            this.store.resetCloudSyncCursor().then((result: string) => {
-              this.cloudSyncMessage = result;
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `重拉失败：${error.message}`;
-            });
-          })
-          this.softActionButton('断开清空', !this.store.cloudSyncBusy, () => {
-            this.store.disconnectCloudSync().then((result: string) => {
-              this.cloudSyncMessage = result;
-            }).catch((error: Error) => {
-              this.cloudSyncMessage = `断开失败：${error.message}`;
-            });
-          })
-        }
-        .width('100%')
-
-        if (this.cloudSyncMessage.length > 0) {
-          Text(this.cloudSyncMessage)
-            .fontSize(11)
-            .fontColor(this.cloudSyncMessage.indexOf('失败') >= 0 || this.cloudSyncMessage.indexOf('无效') >= 0
-              ? overduePrimary(this.dark()) : accentPrimary(this.dark()))
-            .lineHeight(18)
-            .width('100%')
-        } else if (this.store.cloudSyncStatus.length > 0 && this.store.cloudSyncStatus !== '未启用') {
-          Text(this.store.cloudSyncStatus)
-            .fontSize(11)
-            .fontColor(this.store.cloudSyncStatus.indexOf('失败') >= 0 ? overduePrimary(this.dark()) : this.hintTextColor())
-            .lineHeight(18)
-            .width('100%')
-        } else if (this.store.cloudSyncMetaText.length > 0) {
-          Text(this.store.cloudSyncMetaText)
-            .fontSize(11)
-            .fontColor(this.hintTextColor())
-            .lineHeight(18)
-            .width('100%')
-        }
-      }
-      .width('100%')
-      .padding(16)
-      .alignItems(HorizontalAlign.Start)
-      .borderWidth(this.immersive() ? 0.75 : 0)
-      .borderColor(glassHighlightColor(this.dark(), this.immersive()))
-      .borderRadius(20)
-      .backgroundColor(this.cardBackground())
-      .backgroundBlurStyle(cardBlur(this.immersive()), glassBlurOptions(this.dark()))
-      .systemMaterial(this.cardMat())
-
-      Column({ space: 10 }) {
         this.cardHeading(
           '数据备份',
           '脱敏导入/导出（不含密码与 Cookie）'
@@ -3151,18 +3010,38 @@ export struct SettingsView {
         }
         .width('100%')
 
-        Row({ space: 8 }) {
-          this.softActionButton(this.store.updateBusy ? '处理中…' : '检查更新', !this.store.updateBusy,
-            () => { this.checkForUpdates(); })
-          this.softActionButton('GitCode 发布页', true, () => {
-            this.store.openUpdateReleasePage().catch((error: Error) => this.message = error.message);
+        Text('更新源')
+          .fontSize(12)
+          .fontColor(this.hintTextColor())
+          .width('100%')
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+          this.presetChip('自动（双源）', normalizeUpdateSource(this.store.settings.updateSource) === 'auto', () => {
+            this.store.settings.updateSource = 'auto';
+            this.saveSettings();
+          })
+          this.presetChip('Gitea 镜像', normalizeUpdateSource(this.store.settings.updateSource) === 'gitea', () => {
+            this.store.settings.updateSource = 'gitea';
+            this.saveSettings();
+          })
+          this.presetChip('GitHub', normalizeUpdateSource(this.store.settings.updateSource) === 'github', () => {
+            this.store.settings.updateSource = 'github';
+            this.saveSettings();
           })
         }
         .width('100%')
 
         Row({ space: 8 }) {
-          this.softActionButton('GitHub 仓库', true, () => {
-            this.store.openGitHubRepoPage().catch((error: Error) => this.message = error.message);
+          this.softActionButton(this.store.updateBusy ? '处理中…' : '检查更新', !this.store.updateBusy,
+            () => { this.checkForUpdates(); })
+          this.softActionButton('Gitea 发布页', true, () => {
+            this.store.openGiteaReleasePage().catch((error: Error) => this.message = error.message);
+          })
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          this.softActionButton('GitHub 发布页', true, () => {
+            this.store.openGitHubReleasePage().catch((error: Error) => this.message = error.message);
           })
         }
         .width('100%')

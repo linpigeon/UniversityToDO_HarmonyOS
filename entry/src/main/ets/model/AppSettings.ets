@@ -101,6 +101,29 @@ export function isValidJwUrl(raw: string): boolean {
   return /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$/.test(host);
 }
 
+export function normalizeUpdateSource(raw: string): string {
+  if (typeof raw !== 'string') {
+    return 'auto';
+  }
+  const lowered = raw.trim().toLowerCase();
+  if (lowered === 'gitea' || lowered === 'github') {
+    return lowered;
+  }
+  return 'auto';
+}
+
+export const VALID_CLOUD_PUSH_EXTERNAL_CHANNEL_TYPES: string[] = [
+  'ntfy', 'bark', 'gotify', 'dengdeng', 'wecom', 'feishu', 'dingtalk', 'webhook'
+];
+
+export function normalizeCloudPushExternalChannelType(raw: string): string {
+  if (typeof raw !== 'string') {
+    return '';
+  }
+  const lowered = raw.trim().toLowerCase();
+  return VALID_CLOUD_PUSH_EXTERNAL_CHANNEL_TYPES.indexOf(lowered) >= 0 ? lowered : '';
+}
+
 export class AppSettings {
   schemaVersion: number = 1;
   campusProfile: string = 'general';
@@ -160,6 +183,10 @@ export class AppSettings {
   cloudAvatarUpdatedAt: number = 0;
   cloudPushCategory: string = 'auto';
   cloudPushProfile: string = '';
+  updateSource: string = 'auto';
+  cloudPushExternalChannelType: string = '';
+  cloudPushExternalChannelUrl: string = '';
+  cloudPushExternalChannelToken: string = '';
 
   static from(value: AppSettings): AppSettings {
     const settings = new AppSettings();
@@ -239,6 +266,13 @@ export class AppSettings {
     settings.cloudPushCategory = typeof value.cloudPushCategory === 'string' && value.cloudPushCategory.trim().length > 0
       ? value.cloudPushCategory.trim() : 'auto';
     settings.cloudPushProfile = typeof value.cloudPushProfile === 'string' ? value.cloudPushProfile.trim() : '';
+    settings.updateSource = normalizeUpdateSource(typeof value.updateSource === 'string' ? value.updateSource : '');
+    settings.cloudPushExternalChannelType = normalizeCloudPushExternalChannelType(
+      typeof value.cloudPushExternalChannelType === 'string' ? value.cloudPushExternalChannelType : '');
+    settings.cloudPushExternalChannelUrl = typeof value.cloudPushExternalChannelUrl === 'string'
+      ? value.cloudPushExternalChannelUrl.trim() : '';
+    settings.cloudPushExternalChannelToken = typeof value.cloudPushExternalChannelToken === 'string'
+      ? value.cloudPushExternalChannelToken.trim() : '';
     return settings;
   }
 

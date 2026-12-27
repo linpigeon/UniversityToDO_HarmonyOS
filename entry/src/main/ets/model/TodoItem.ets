@@ -149,7 +149,7 @@ export class TodoItem {
   }
 
   progressText(): string {
-    return this.done !== null && this.total !== null ? `${this.done}/${this.total}` : '';
+    return this.done !== null && this.total !== null && this.total > 0 ? `${this.done}/${this.total}` : '';
   }
 
   isOverdue(now: number): boolean {

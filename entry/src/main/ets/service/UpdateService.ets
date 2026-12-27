@@ -2,36 +2,124 @@ import { common, bundleManager, wantConstant } from '@kit.AbilityKit';
 import { request } from '@kit.BasicServicesKit';
 import { updateManager } from '@kit.AppGalleryKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
+import { normalizeUpdateSource } from '../model/AppSettings';
 import { NetworkClient } from './NetworkClient';
-import { GitCodeUpdate, parseGitCodeRelease } from './UpdateMetadata';
-
-const RELEASE_API: string = 'https://api.gitcode.com/api/v5/repos/gcw_Dt5aZ2Tj/UniversityToDO_HarmonyOS/releases/latest';
+import {
+  compareVersions,
+  GITEA_RELEASE_API,
+  GitCodeUpdate,
+  GITHUB_RELEASE_API,
+  parseReleaseListForHap
+} from './UpdateMetadata';
 
 export class UpdateChoice {
   source: string = ''; version: string = ''; url: string = ''; note: string = '';
 }
 
-export async function checkAppUpdate(context: common.UIAbilityContext): Promise<UpdateChoice> {
+class SourceFetchOutcome {
+  source: string = '';
+  update: GitCodeUpdate | null = null;
+  errorMessage: string = '';
+}
+
+async function fetchReleaseSource(
+  source: string,
+  apiUrl: string,
+  referer: string,
+  currentVersion: string
+): Promise<SourceFetchOutcome> {
+  const out = new SourceFetchOutcome();
+  out.source = source;
+  try {
+    const json = await NetworkClient.get(apiUrl, '', referer);
+    out.update = parseReleaseListForHap(json, currentVersion, source);
+  } catch (error) {
+    out.errorMessage = error instanceof Error ? error.message : String(error);
+  }
+  return out;
+}
+
+export async function checkAppUpdate(
+  context: common.UIAbilityContext,
+  preferredSource: string = 'auto'
+): Promise<UpdateChoice> {
   let marketChecked = false;
   try {
     const result = await updateManager.checkAppUpdate(context);
     marketChecked = true;
     if (result.updateAvailable === updateManager.UpdateAvailableCode.LATER_VERSION_EXIST) {
-      const choice = new UpdateChoice(); choice.source = 'market'; choice.version = result.versionName ?? ''; return choice;
+      const choice = new UpdateChoice();
+      choice.source = 'market';
+      choice.version = result.versionName ?? '';
+      return choice;
     }
   } catch (_) {}
+
+  let currentVersion = '';
   try {
     const self = await bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-    const json = await NetworkClient.get(RELEASE_API, '', 'https://gitcode.com/');
-    const release: GitCodeUpdate | null = parseGitCodeRelease(json, self.versionName);
-    if (release) { const choice = new UpdateChoice(); choice.source = 'gitcode'; choice.version = release.version; choice.url = release.url; return choice; }
-    const choice = new UpdateChoice();
-    if (!marketChecked) choice.note = '应用市场暂不可用；GitCode 没有可用的新版本';
-    return choice;
+    currentVersion = self.versionName;
   } catch (error) {
-    if (marketChecked) return new UpdateChoice();
+    if (marketChecked) {
+      return new UpdateChoice();
+    }
     throw new Error(`两个更新渠道均暂不可用：${(error as Error).message}`);
   }
+
+  const mode = normalizeUpdateSource(preferredSource);
+  const outcomes: SourceFetchOutcome[] = [];
+  if (mode === 'gitea') {
+    outcomes.push(await fetchReleaseSource('gitea', GITEA_RELEASE_API, 'https://git.pigeon-lin.top/', currentVersion));
+  } else if (mode === 'github') {
+    outcomes.push(await fetchReleaseSource('github', GITHUB_RELEASE_API, 'https://github.com/', currentVersion));
+  } else {
+    const settled = await Promise.all([
+      fetchReleaseSource('gitea', GITEA_RELEASE_API, 'https://git.pigeon-lin.top/', currentVersion),
+      fetchReleaseSource('github', GITHUB_RELEASE_API, 'https://github.com/', currentVersion)
+    ]);
+    outcomes.push(settled[0]);
+    outcomes.push(settled[1]);
+  }
+
+  let bestOutcome: SourceFetchOutcome | null = null;
+  let anySuccess = false;
+  const errors: string[] = [];
+
+  for (const out of outcomes) {
+    if (out.errorMessage.length > 0) {
+      errors.push(`${out.source}: ${out.errorMessage}`);
+      continue;
+    }
+    anySuccess = true;
+    if (out.update !== null) {
+      if (bestOutcome === null || bestOutcome.update === null ||
+        compareVersions(out.update.version, bestOutcome.update.version) > 0) {
+        bestOutcome = out;
+      }
+    }
+  }
+
+  if (bestOutcome !== null && bestOutcome.update !== null) {
+    const choice = new UpdateChoice();
+    choice.source = bestOutcome.source;
+    choice.version = bestOutcome.update.version;
+    choice.url = bestOutcome.update.url;
+    return choice;
+  }
+
+  if (anySuccess) {
+    const choice = new UpdateChoice();
+    if (!marketChecked) {
+      const label = mode === 'gitea' ? 'Gitea 镜像' : (mode === 'github' ? 'GitHub' : 'Gitea/GitHub');
+      choice.note = `应用市场暂不可用；${label} 没有可用的新版本`;
+    }
+    return choice;
+  }
+
+  if (marketChecked) {
+    return new UpdateChoice();
+  }
+  throw new Error(`两个更新渠道均暂不可用：${errors.join('；')}`);
 }
 
 export async function showMarketUpdate(context: common.UIAbilityContext): Promise<void> {

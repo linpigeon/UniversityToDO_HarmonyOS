@@ -2,6 +2,13 @@ import { AppStore } from '../viewmodel/AppStore';
 import { TodoItem, TodoKind, TodoPriority, TodoSource, TodoStatus } from '../model/TodoItem';
 import { formatFullDateTime, remainingText } from '../common/DateUtils';
 import {
+  AnnouncementBadgeColors,
+  announcementCategoryColors,
+  announcementCategoryToLabel,
+  classifyAnnouncement
+} from '../service/AnnouncementClassifier';
+import { externalAppButtonLabel } from '../service/ExternalAppLauncher';
+import {
   TodoColors,
   TodoRadius,
   accentFill,
@@ -85,6 +92,14 @@ export struct TodoDetailView {
       default:
         return dark ? TodoColors.yktBgDark : TodoColors.yktBg;
     }
+  }
+
+  private announcementCatLabel(): string {
+    return announcementCategoryToLabel(classifyAnnouncement(this.item));
+  }
+
+  private announcementCatColors(dark: boolean): AnnouncementBadgeColors {
+    return announcementCategoryColors(classifyAnnouncement(this.item), dark);
   }
 
   @Builder
@@ -188,6 +203,17 @@ export struct TodoDetailView {
                 .borderRadius(999)
                 .padding({ left: 9, right: 9, top: 3, bottom: 3 })
                 .margin({ right: 6, bottom: 4 })
+
+              if (this.item.kind === TodoKind.Announcement) {
+                Text(this.announcementCatLabel())
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.announcementCatColors(this.store.isDark()).fg)
+                  .backgroundColor(this.announcementCatColors(this.store.isDark()).bg)
+                  .borderRadius(999)
+                  .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+                  .margin({ right: 6, bottom: 4 })
+              }
 
               if (this.isCompleted()) {
                 Text(this.item.kind === TodoKind.Announcement
@@ -487,10 +513,13 @@ export struct TodoDetailView {
           .width('100%')
 
           // 第二行：主 CTA / 编辑删除
-          if (this.item.kind !== TodoKind.Custom && this.item.sourceUrl.length > 0) {
+          if (this.item.kind !== TodoKind.Custom &&
+            (this.item.sourceUrl.length > 0 ||
+              this.item.source() === TodoSource.Chaoxing ||
+              this.item.source() === TodoSource.Ykt)) {
             Button({ type: ButtonType.Capsule }) {
               Row({ space: 6 }) {
-                Text('打开原页面')
+                Text(externalAppButtonLabel(this.item.source()))
                   .fontSize(14.5)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(Color.White)
@@ -507,7 +536,24 @@ export struct TodoDetailView {
               color: this.store.isDark() ? '#401B5AE0' : '#33084AD4',
               offsetY: 3
             })
-            .onClick(() => this.openSafeUrl(this.item.sourceUrl))
+            .onClick(() => {
+              this.store.openTodoSourceApp(this.item.source(), this.item.sourceUrl).catch(() => {});
+            })
+
+            if ((this.item.source() === TodoSource.Chaoxing || this.item.source() === TodoSource.Ykt) &&
+              this.item.sourceUrl.trim().length > 0) {
+              Button('在浏览器中打开原页面', { type: ButtonType.Capsule })
+                .width('100%')
+                .height(38)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(textSecondary(this.store.isDark()))
+                .borderWidth(0.75)
+                .borderColor(borderHairline(this.store.isDark()))
+                .backgroundColor(cardBg(this.store.isDark(), this.store.useImmersiveGlass()))
+                .backgroundBlurStyle(cardBlur(this.store.useImmersiveGlass()), glassBlurOptions(this.store.isDark()))
+                .onClick(() => this.openSafeUrl(this.item.sourceUrl))
+            }
           }
 
           if (this.item.kind === TodoKind.Custom) {
